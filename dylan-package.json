@@ -7,7 +7,7 @@
         "deft",
         "json@1.0",
         "logging@2.1",
-        "uncommon-dylan@0.2",
+        "uncommon-dylan@1.0",
     ],
     "dev-dependencies": [
         "sphinx-extensions",
