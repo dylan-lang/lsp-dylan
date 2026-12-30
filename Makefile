@@ -10,7 +10,7 @@ build: sources/*.dylan sources/lsp-dylan.lid sources/server.lid
 
 install: build
 	mkdir -p $(install_bin)
-	if [[ -d "_build" ]]; then                       \
+	if test -d "_build"; then                       \
 	  cp _build/sbin/$(app_name) $(install_bin)/;    \
 	else                                             \
 	  cp ../_build/sbin/$(app_name) $(install_bin)/; \
@@ -18,7 +18,7 @@ install: build
 
 test: sources/*-tests.dylan sources/test-suite*.dylan sources/test-suite.lid
 	deft build lsp-dylan-test-suite
-	if [[ -d "_build" ]]; then             \
+	if test -d "_build"; then             \
 	  _build/bin/lsp-dylan-test-suite ;    \
 	else                                   \
 	  ../_build/bin/lsp-dylan-test-suite ; \
