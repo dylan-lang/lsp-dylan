@@ -118,8 +118,7 @@ define handler initialize
                           "textDocumentSync", 1,
                           "declarationProvider", #t,
                           "definitionProvider", #t,
-                          "referencesProvider", #t,
-                          "workspaceSymbolProvider", #t);
+                          "referencesProvider", #t);
   let response-params = json("capabilities", capabilities);
   send-response(session, id, response-params);
 end handler;
@@ -175,19 +174,6 @@ define handler workspace/workspaceFolders
     (session :: <session>, id, params)
   // TODO: handle multi-folder workspaces.
   log-debug("Workspace folders were received: %=", params);
-end handler;
-
-define handler workspace/symbol
-    (session :: <session>, id, params)
-  // TODO this is only a dummy
-  let query = params["query"];
-  log-debug("Query: %s", query);
-  let range = make-lsp-range(make-lsp-position(0, 0), make-lsp-position(0, 5));
-  let symbols = list(json("name", "a-name",
-                          "kind", 13,
-                          "location", json("range", range,
-                                           "uri", "file:///home/peter/Projects/lsp-dylan/lsp-dylan.dylan")));
-  send-response(session, id, symbols);
 end handler;
 
 define handler workspace/didChangeConfiguration
