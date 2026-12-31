@@ -101,8 +101,8 @@ define method table-protocol
 end method;
 
 // Session lifecycle constants. The session is in the preinit state until the client sends
-// "initialize", and "exit" changes the state to killed. Nothing changes the state to
-// shutdown yet because there is no handler for the "shutdown" request.
+// "initialize". Normally the client then sends "shutdown", and "exit" after that, but
+// "exit" by itself changes the state to killed.
 define constant $session-preinit = 1;
 define constant $session-active = 2;
 define constant $session-shutdown = 3;

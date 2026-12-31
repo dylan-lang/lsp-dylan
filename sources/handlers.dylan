@@ -153,6 +153,15 @@ define handler initialized
   *dylan-compiler* := start-compiler(in-stream, out-stream);
 end handler;
 
+// The client is about to tell the server to exit. After this only "exit" is valid. There's
+// nothing to clean up, so just respond.
+// https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#shutdown
+define handler shutdown
+    (session :: <session>, id, params)
+  session.session-state := $session-shutdown;
+  send-response(session, id, $null);
+end handler;
+
 // The client wants the server to exit.
 // https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#exit
 define handler exit
