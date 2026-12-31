@@ -52,7 +52,7 @@ define function find-project-name
     log-debug("find-project-name: Library %= contains %s", library-name, file);
     library-name
   else
-    let default-name = ws/workspace-default-library-name(workspace);
+    let default-name = default-library-name(workspace);
     if (default-name)
       log-debug("find-project-name: No library contains %s, using workspace default"
                   " library %=", file, default-name);
@@ -63,6 +63,14 @@ define function find-project-name
               " for how to configure a default project.");
     end
   end
+end function;
+
+// Return the name of the default library in `workspace`, if any, in lowercase so that it
+// matches the names returned by registry-lid-files. Library names aren't case sensitive.
+define function default-library-name
+    (workspace :: ws/<workspace>) => (name :: false-or(<string>))
+  let name = ws/workspace-default-library-name(workspace);
+  name & lowercase(name)
 end function;
 
 // Find the library in `workspace` that has `file` as one of its source files. If there is
@@ -90,7 +98,7 @@ define function find-library-containing-file
   if (names.size > 1)
     log-debug("find-library-containing-file: %s is in libraries %s",
               file, join(sort(names), ", "));
-    let default-name = ws/workspace-default-library-name(workspace);
+    let default-name = default-library-name(workspace);
     if (member?(default-name, names, test: \=))
       default-name
     else
@@ -101,16 +109,18 @@ define function find-library-containing-file
   end
 end function;
 
-// Return a table that maps the name of each library in the workspace's registry to the
-// locator of its LID file.
+// Return a table that maps the name of each library in the workspace's registry, in
+// lowercase, to the locator of its LID file. `deft update` always writes lowercase file
+// names, but others also work if the file system isn't case sensitive.
 define function registry-lid-files
     (workspace :: ws/<workspace>) => (lid-files :: <string-table>)
   let lid-files = make(<string-table>);
   let abstract-prefix = "abstract://dylan/";
-  local method add-registry-file (directory, name, type)
+  local method add-registry-file (directory, filename, type)
+          let name = lowercase(filename);
           // Platform-specific entries take precedence over generic entries.
           if (type == #"file" & ~element(lid-files, name, default: #f))
-            let path = merge-locators(as(<file-locator>, name), directory);
+            let path = merge-locators(as(<file-locator>, filename), directory);
             let line = with-open-file (stream = path)
                          strip(read-line(stream, on-end-of-stream: ""))
                        end;

@@ -95,7 +95,7 @@ define function find-dependents
   let used-libraries = make(<string-table>);
   for (lid-path keyed-by name in registry-lid-files(workspace))
     if (workspace-file?(workspace, lid-path))
-      used-libraries[name] := lid-used-libraries(lid-path); // Registry names are lowercase.
+      used-libraries[name] := lid-used-libraries(lid-path);
     end;
   end;
   let target = lowercase(library-name);

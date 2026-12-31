@@ -17,7 +17,7 @@ define function make-test-workspace () => (directory :: <directory-locator>)
                     """);
   write-test-file("ws/workspace.json",
                   contents: """
-                    { "default-library": "abc-test-suite" }
+                    { "default-library": "Abc-Test-Suite" }
                     """);
   write-test-file("ws/sources/common.lid",
                   contents: "Files: common\n");
@@ -35,7 +35,8 @@ define function make-test-workspace () => (directory :: <directory-locator>)
                   contents: concatenate(as(<string>, directory), "sources/abc.lid\n"));
   write-test-file("ws/registry/generic/abc-test-suite",
                   contents: "abstract://dylan/sources/test-suite.lid\n");
-  write-test-file("ws/registry/generic/abc-tool",
+  // Library names, and therefore registry file names, aren't case sensitive.
+  write-test-file("ws/registry/generic/ABC-Tool",
                   contents: "abstract://dylan/tool/tool.lid\n");
   // Platform-specific entries take precedence, so this one shouldn't be used.
   write-test-file("ws/registry/generic/abc",
