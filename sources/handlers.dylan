@@ -6,6 +6,42 @@ Copyright: 2019
 // Handlers are roughly grouped together by type. For example, initialization,
 // textDocument/*, workspace/*, etc.
 
+// Maps handler name strings like "textDocument/definition" to the
+// corresponding handler function.
+define constant $lsp-message-handlers = make(<string-table>);
+
+define macro handler-definer
+    { define handler ?:name (?args:*) ?:body end }
+ => { define function "handle-" ## ?name (?args) ?body end;
+      begin
+        // This depends on the probably-unspecified behavior that case is
+        // preserved for ?"name".
+        $lsp-message-handlers[?"name"] := "handle-" ## ?name;
+      end }
+end macro;
+
+define function invoke-message-handler
+    (name :: <string>, session :: <session>, id, params) => ()
+  let fn = element($lsp-message-handlers, name, default: #f);
+  if (fn)
+    block ()
+      fn(session, id, params);
+    exception (err :: <error>, test: method (_) ~*debug-mode?* end)
+      log-error("Error handling message %= (id=%s): %s",
+                name, id, err);
+    end;
+  else
+    // Respond to any other request with an not-implemented error.
+    // Drop notifications, which are distinguished by not having an id.
+    log-debug("%s method %= is not yet implemented.",
+              if (id) "Request" else "Notification" end,
+              name);
+    if (id)
+      send-error-response(session, id, $method-not-found);
+    end;
+  end;
+end function;
+
 // Initialize logging/tracing and store the workspace root for later.  Transmit
 // the static capabilities of this server.  In the future we can register
 // capabilities dynamically by sending messages back to the client; this seems
@@ -97,6 +133,11 @@ define handler initialized
   send-request(session, "workspace/workspaceFolders", #f,
                callback: handle-workspace/workspaceFolders);
   *dylan-compiler* := start-compiler(in-stream, out-stream);
+end handler;
+
+define handler exit
+    (session :: <session>, id, params)
+  session.session-state := $session-killed;
 end handler;
 
 define handler workspace/workspaceFolders
@@ -240,128 +281,6 @@ define handler textDocument/didSave
   end;
 end handler;
 
-// Build all libraries in the workspace that use the library named `name`, which contains
-// `file`, either directly or indirectly.
-define function build-dependents
-    (session :: <session>, file :: <file-locator>, name :: <string>) => ()
-  let workspace = ws/load-workspace(directory: file.locator-directory);
-  let dependents = find-dependents(workspace, name);
-  log-debug("build-dependents: Libraries that use %s: %s", name, join(dependents, ", "));
-  for (dependent in dependents)
-    let project = ensure-library-open(file, dependent);
-    if (project)
-      build-and-publish-diagnostics(session, project, dependent);
-    else
-      show-error(session, "Couldn't open project %=, which uses %s, so it was not"
-                   " compiled. Try running `deft update` and `deft build -a`.",
-                 dependent, name);
-    end;
-    flush(session);
-  end;
-end function;
-
-define function build-and-publish-diagnostics
-    (session :: <session>, project :: od/<project-object>, name :: <string>) => ()
-  let warnings = build-open-project(project);
-  log-debug("build-and-publish-diagnostics: done building %=", project);
-  show-info(session, "Build of %s complete, %s warning%s",
-            name,
-            if (empty?(warnings)) "no" else warnings.size end,
-            if (warnings.size == 1) "" else "s" end);
-  publish-diagnostics(session, project, warnings);
-end function;
-
-// Maps the URI of each file that currently has diagnostics in the client to the project
-// whose build reported them.
-define constant $diagnostics-projects :: <string-table> = make(<string-table>);
-
-// https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#textDocument_publishDiagnostics
-// htt ps://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#diagnostic
-define function publish-diagnostics
-     (session :: <session>, project :: od/<project-object>, warnings :: <sequence>) => ()
-  // Since textDocument/publishDiagnostics has a uri parameter it seems we have
-  // to send warnings separately for each file that has them.
-  local
-    method source-uri (loc)
-      let sr = loc & loc.source-location-source-record;
-      if (sr)
-        locator-to-file-uri(sr.source-record-location)
-      end
-    end method,
-    method source-range (loc)
-      let sr = loc & loc.source-location-source-record;
-      if (~sr)
-        make-lsp-range(make-lsp-position(0, 0), make-lsp-position(0, 0))
-      else
-        let soff = loc.source-location-start-offset;
-        // sr.source-record-start-line is the number of Dylan Interchange Format
-        // header lines.
-        let start-line = soff.source-offset-line + sr.source-record-start-line - 1;
-        let start-col = soff.source-offset-column;
-        let eoff = loc.source-location-end-offset;
-        let end-line = eoff.source-offset-line + sr.source-record-start-line - 1;
-        let end-col = eoff.source-offset-column;
-        make-lsp-range(make-lsp-position(start-line, start-col),
-                       make-lsp-position(end-line, end-col));
-      end
-    end method;
-  let warnings-by-uri = make(<string-table>);
-  for (warning in warnings)
-    let loc = od/environment-object-source-location(project, warning);
-    // TODO: what's the right way to present diagnostics that have no source location
-    // in LSP?  If none, perhaps just associate them with the current file? lsp-mode
-    // explodes if no source is given.
-    let uri = if (loc) source-uri(loc) else "/tmp/none" end;
-    warnings-by-uri[uri] := add!(element(warnings-by-uri, uri, default: #[]), warning);
-  end;
-  for (warnings keyed-by uri in warnings-by-uri)
-    let diagnostics = make(<stretchy-vector>);
-    for (warning in warnings)
-      // Unimplemented Diagnostic fields...
-      //   "code" - probably not applicable for Open Dylan
-      //   "codeDescription" - a URL with more info about the error
-      //   "tags" - e.g., deprecated or unused code
-      //   "relatedInformation" - e.g., location of colliding definition
-      let severity
-        = if (instance?(warning, od/<serious-compiler-warning-object>))
-            $diagnostic-severity-error
-          else
-            $diagnostic-severity-warning
-          end;
-      let diagnostic
-        = json("uri", uri,
-               "range", source-range(od/environment-object-source-location(project, warning)),
-               "severity", severity,
-               "source", "Open Dylan",
-               "message", od/compiler-warning-full-message(project, warning));
-      add!(diagnostics, diagnostic);
-    end for;
-    send-notification(session, "textDocument/publishDiagnostics",
-                      json("uri", uri,
-                           "diagnostics", diagnostics));
-  end;
-  // Clear diagnostics for URIs that no longer have any, but leave those of other projects
-  // alone. Building a project also builds the libraries it uses, so diagnostics for this
-  // project's own files may have been reported by a different project.
-  let source-uris = map(method (source-record)
-                          locator-to-file-uri(source-record.source-record-location)
-                        end,
-                        od/project-sources(project));
-  for (old-uri in key-sequence($diagnostics-projects))
-    if (~element(warnings-by-uri, old-uri, default: #f)
-          & ($diagnostics-projects[old-uri] == project
-               | member?(old-uri, source-uris, test: \=)))
-      send-notification(session, "textDocument/publishDiagnostics",
-                        json("uri", old-uri,
-                             "diagnostics", #[]));
-      remove-key!($diagnostics-projects, old-uri);
-    end;
-  end;
-  for (_ keyed-by uri in warnings-by-uri)
-    $diagnostics-projects[uri] := project;
-  end;
-end function;
-
 // I (cgay) am not sure what we're meant to do with these messages. Theoretically we
 // could use them to update OD's in-memory sources, do a build or just a parse, and
 // report diagnostics, but currently we only build and report diagnostics on /didSave.
@@ -491,102 +410,6 @@ define handler textDocument/references
   send-response(session, id, locations);
 end handler;
 
-// Maps URI strings to <open-document> objects.
-define constant $documents = make(<string-table>);
-
-// Represents one open file (given to us by textDocument/didOpen)
-define class <open-document> (<object>)
-  // The original URI string passed to us by the client to open this document.
-  constant slot document-uri :: <string>,
-    required-init-keyword: uri:;
-  // The project in which to look up names used in this document, or #f if it couldn't be
-  // opened.
-  slot %document-project :: false-or(od/<project-object>) = #f;
-  // Computed lazily from %document-project.
-  slot %document-module :: false-or(od/<module-object>) = #f,
-    init-keyword: module:;
-  slot document-lines :: <sequence>,
-    required-init-keyword: lines:;
-end class;
-
-define method print-object
-    (document :: <open-document>, stream :: <stream>) => ()
-  printing-object (document, stream)
-    print(document.document-uri, stream);
-  end;
-end method;
-
-
-define method document-project
-    (document :: <open-document>) => (project :: false-or(od/<project-object>))
-  document.%document-project
-end method;
-
-define method document-project-setter
-    (project :: false-or(od/<project-object>), document :: <open-document>)
- => (project :: false-or(od/<project-object>))
-  if (project ~== document.%document-project)
-    document.%document-module := #f; // It belongs to the old project.
-  end;
-  document.%document-project := project
-end method;
-
-define method document-module
-    (document :: <open-document>) => (module :: false-or(od/<module-object>))
-  if (document.document-project)
-    ensure-project-current(document.document-project);
-  end;
-  document.%document-module
-    | if (document.document-project)
-        let file = file-uri-to-locator(document.document-uri);
-        let mod = od/file-module(document.document-project, file);
-        mod & (document.%document-module := mod)
-      end
-end method;
-
-
-define function register-file
-    (uri, contents) => (document :: <open-document>)
-  log-debug("register-file(%=)", uri);
-  let lines = split-lines(contents);
-  $documents[uri] := make(<open-document>, uri: uri, lines: lines);
-end function;
-
-// Characters that are part of the Dylan "name" BNF.
-define constant $dylan-name-characters
-  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!&*<>|^$%@_-+~?/=";
-
-// Given a document and a position, find the Dylan name (identifier) that is at
-// (or immediately precedes) this position. If the position is, for example,
-// the open paren following a function name, we should still find the name. If
-// there is no name at position, return #f.
-define function symbol-at-position
-    (doc :: <open-document>, line, column) => (symbol :: false-or(<string>))
-  if (line >= 0
-        & line < size(doc.document-lines)
-        & column >= 0
-        & column <= size(doc.document-lines[line]))
-    let line = doc.document-lines[line];
-    local method name-character?(c) => (well? :: <boolean>)
-            member?(c, $dylan-name-characters)
-          end;
-    let symbol-start = column;
-    let symbol-end = column;
-    while (symbol-start > 0 & name-character?(line[symbol-start - 1]))
-      symbol-start := symbol-start - 1;
-    end;
-    while (symbol-end < size(line) & name-character?(line[symbol-end]))
-      symbol-end := symbol-end + 1;
-    end while;
-    let name = copy-sequence(line, start: symbol-start, end: symbol-end);
-    ~empty?(name) & name
-  else
-    log-debug("line %d column %d not in range for document %s",
-              line, column, doc.document-uri);
-    #f
-  end
-end function;
-
 // Lookup a symbol, return a sequence of all the locations
 // where it is defined
 // Each one is in a format compatible with LSP's Location object
@@ -617,157 +440,6 @@ define function source-location-to-lsp-location
   let uri = locator-to-file-uri(absolute-path);
   make-lsp-location(uri, start-line - 1, start-column, end-line - 1, end-column);
 end function;
-
-// Convert TextDocumentPositionParams to (doc, line, column)
-// See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocumentPositionParams
-// line and column are zero-based
-define function textdocumentposition-to-position
-    (params :: <object>) => (doc :: false-or(<open-document>), line :: <integer>, column :: <integer>)
-  let text-document = params["textDocument"];
-  let uri = text-document["uri"];
-  let position = params["position"];
-  let (line, column) = decode-lsp-position(position);
-  let doc = element($documents, uri, default: #f);
-  values(doc, line, column)
-end function;
-
-// Find the name of the library to open for `file`.  This is the library in the file's
-// workspace that contains the file or, if no library contains the file (for example,
-// because it hasn't been added to a LID file yet), the workspace's default library.
-// Signals an error if there is no library to open.
-//
-// TODO(cgay): This always opens the project via the registry because when it's opened
-//   via the .lid file directly the database doesn't get opened for reasons as yet
-//   unknown.
-define function find-project-name
-    (file :: <file-locator>) => (name :: <string>)
-  let workspace
-    = ws/load-workspace(directory: file.locator-directory); // May signal <workspace-error>
-  let library-name = find-library-containing-file(workspace, file);
-  if (library-name)
-    log-debug("find-project-name: Library %= contains %s", library-name, file);
-    library-name
-  else
-    let default-name = ws/workspace-default-library-name(workspace);
-    if (default-name)
-      log-debug("find-project-name: No library contains %s, using workspace default"
-                  " library %=", file, default-name);
-      default-name
-    else
-      error("Dylan workspace has no default library; no .lid files created yet?"
-              " See https://opendylan.org/package/deft/index.html#workspaces"
-              " for how to configure a default project.");
-    end
-  end
-end function;
-
-// Find the library in `workspace` that has `file` as one of its source files. If there is
-// more than one, prefer the workspace's default library and otherwise choose the first one
-// alphabetically, so that the result is predictable.
-//
-// This uses the workspace's registry, which `deft update` creates, because projects are
-// opened via the registry anyway, and it includes the workspace's dependencies. Don't use
-// ws/lids-by-library et al for this. They may install packages, and write messages about
-// it to standard output, which is where LSP messages go.
-define function find-library-containing-file
-    (workspace :: ws/<workspace>, file :: <file-locator>)
- => (library-name :: false-or(<string>))
-  let file = simplify-locator(file);
-  let names = make(<stretchy-vector>);
-  for (lid-path keyed-by name in registry-lid-files(workspace))
-    block ()
-      if (lid-file-contains?(lid-path, file))
-        add!(names, name);
-      end;
-    exception (err :: <error>)
-      log-warning("Error reading LID file %s: %s", lid-path, err);
-    end;
-  end;
-  if (names.size > 1)
-    log-debug("find-library-containing-file: %s is in libraries %s",
-              file, join(sort(names), ", "));
-    let default-name = ws/workspace-default-library-name(workspace);
-    if (member?(default-name, names, test: \=))
-      default-name
-    else
-      sort(names)[0]
-    end
-  else
-    ~empty?(names) & names[0]
-  end
-end function;
-
-// Return a table that maps the name of each library in the workspace's registry to the
-// locator of its LID file.
-define function registry-lid-files
-    (workspace :: ws/<workspace>) => (lid-files :: <string-table>)
-  let lid-files = make(<string-table>);
-  let abstract-prefix = "abstract://dylan/";
-  local method add-registry-file (directory, name, type)
-          // Platform-specific entries take precedence over generic entries.
-          if (type == #"file" & ~element(lid-files, name, default: #f))
-            let path = merge-locators(as(<file-locator>, name), directory);
-            let line = with-open-file (stream = path)
-                         strip(read-line(stream, on-end-of-stream: ""))
-                       end;
-            if (starts-with?(line, abstract-prefix))
-              line := copy-sequence(line, start: abstract-prefix.size);
-            end;
-            if (~empty?(line))
-              lid-files[name]
-                := simplify-locator(merge-locators(as(<file-locator>, line),
-                                                   ws/workspace-directory(workspace)));
-            end;
-          end;
-        end method;
-  for (platform in list(as(<string>, target-platform-name()), "generic"))
-    let directory = subdirectory-locator(ws/registry-directory(workspace), platform);
-    if (file-exists?(directory))
-      do-directory(add-registry-file, directory);
-    end;
-  end;
-  lid-files
-end function;
-
-// Is `file` one of the source files of the LID file `lid-path`?
-define function lid-file-contains?
-    (lid-path :: <file-locator>, file :: <file-locator>) => (contains? :: <boolean>)
-  member?(file, lid-source-files(lid-path), test: \=)
-end function;
-
-// Return the locators of the files listed in the "Files" header of the LID file
-// `lid-path`, and of any LID files it includes via the "LID" header, in order.
-define function lid-source-files
-    (lid-path :: <file-locator>) => (files :: <sequence>)
-  local
-    method resolve (name :: <string>) => (path :: <file-locator>)
-      simplify-locator(merge-locators(as(<file-locator>, name),
-                                      lid-path.locator-directory))
-    end,
-    method source-file (name :: <string>) => (path :: <file-locator>)
-      // The ".dylan" extension is optional in LID files.
-      resolve(if (ends-with?(lowercase(name), ".dylan"))
-                name
-              else
-                concatenate(name, ".dylan")
-              end)
-    end;
-  // The .hdp files for CORBA projects are in the registry before they've been generated.
-  if (file-exists?(lid-path))
-    let headers = read-file-header(lid-path);
-    apply(concatenate,
-          map(source-file, element(headers, #"files", default: #())),
-          map(compose(lid-source-files, resolve),
-              element(headers, #"lid", default: #())))
-  else
-    #()
-  end
-end function;
-
-define handler exit
-    (session :: <session>, id, params)
-  session.session-state := $session-killed;
-end handler;
 
 // Local Variables:
 // indent-tabs-mode: nil

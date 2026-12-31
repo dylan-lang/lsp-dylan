@@ -147,13 +147,3 @@ define function lid-used-libraries
     #[]
   end
 end function;
-
-// Is `file` part of the workspace itself, as opposed to one of its dependencies, which
-// Deft may install in the workspace's _packages directory, or a library elsewhere?
-define function workspace-file?
-    (workspace :: ws/<workspace>, file :: <file-locator>) => (in-workspace? :: <boolean>)
-  let root = ws/workspace-directory(workspace);
-  let packages = subdirectory-locator(root, "_packages");
-  starts-with?(as(<string>, file), as(<string>, root))
-    & ~starts-with?(as(<string>, file), as(<string>, packages))
-end function;
