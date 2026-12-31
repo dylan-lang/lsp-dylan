@@ -4,5 +4,6 @@ Files: library
        protocol
        opendylan
        json-rpc
+       dependents
        handlers
        top-level

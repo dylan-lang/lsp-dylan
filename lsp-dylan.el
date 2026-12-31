@@ -21,7 +21,8 @@ Must be an absolute pathname or the binary must be on your PATH."
 
 (defcustom lsp-dylan-extra-command-line-options '()
   "List of command-line options to pass to dylan-lsp-server.
-Possible values are \"--debug-opendylan\" and \"--debug-server\".
+Possible values are \"--debug-opendylan\", \"--debug-server\" and
+\"--no-build-dependents\".
 See `dylan-lsp-server --help` for more information on these options."
   :type '(repeat string))
 

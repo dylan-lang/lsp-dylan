@@ -9,6 +9,12 @@ define command-line <lsp-server-command-line> ()
     names: #("debug-opendylan"),
     kind: <flag-option>,
     help: "Turn on debugging for Open Dylan. [%default%]";
+  option build-dependents? :: <boolean> = #t,
+    names: #("build-dependents"),
+    negative-names: #("no-build-dependents"),
+    kind: <flag-option>,
+    help: "When a file is saved, build the libraries that use its library, as well as"
+      " the library itself. Use --no-build-dependents to turn this off. [%default%]";
   option log-file :: <file-locator>,
     names: #("log"),
     variable: "FILE",
@@ -35,7 +41,8 @@ define function main
                   targets: list($stderr-log-target, file-target));
 
     lsp-server-top-level(debug-server?: command.debug-server?,
-                         debug-opendylan?: command.debug-opendylan?);
+                         debug-opendylan?: command.debug-opendylan?,
+                         build-dependents?: command.build-dependents?);
   exception (err :: <abort-command-error>)
     format-out("Error: %s\n", err);
     force-out();

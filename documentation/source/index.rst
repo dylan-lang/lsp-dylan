@@ -77,10 +77,18 @@ and searches for a project to open as follows:
    the test suite library, if one exists; otherwise it chooses a project arbitrarily.
 
 A project is opened for each library the first time you open one of its files, so files
-from several libraries can be open at the same time. Saving a file builds the library
-that contains it, and any libraries that library uses. It doesn't build libraries that
-use it, such as its test suite; save a file in one of those to see any new warnings
-there.
+from several libraries can be open at the same time.
+
+Saving a file builds the library that contains it, and any libraries that library uses.
+It then builds all other libraries in the workspace that use it, directly or indirectly,
+such as its test suite, so that you see any new warnings there. They don't need to be
+open in your editor. Libraries outside the workspace, including the packages that
+:program:`deft` installs in the :file:`_packages` directory, are not considered.
+
+The server doesn't respond to other requests during a build. If building the libraries
+that use a widely used library takes too long, start the server with the
+``--no-build-dependents`` option to build only the library that contains the saved file.
+In Emacs, add it to ``lsp-dylan-extra-command-line-options``.
 
 Normally you shouldn't need to set any environment variables; everything is
 derived from the full pathname to the :program:`dylan-compiler` executable,

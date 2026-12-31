@@ -13,6 +13,9 @@ define variable *trace-messages?* :: <boolean> = #f;
 // LSP client asked to trace in more detail? (Unused as of Mar 2024.)
 define variable *trace-verbose?* :: <boolean> = #f;
 
+// When a file is saved, also build the libraries that use the library that contains it?
+define variable *build-dependents?* :: <boolean> = #t;
+
 // Maps handler name strings like "textDocument/definition" to the
 // corresponding handler function.
 define constant $lsp-message-handlers = make(<string-table>);

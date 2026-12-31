@@ -25,7 +25,8 @@ end function;
 // Open projects whose compiler database was discarded when a library they use was built.
 define constant $stale-projects = make(<stretchy-vector>);
 
-// Build `project`, without linking it, and return the warnings.
+// Build `project`, without linking it, and return all current warnings for its library, as
+// well as any warnings for other libraries that were compiled because it uses them.
 define function build-open-project
     (project :: od/<project-object>) => (warnings :: <sequence>)
   let warnings = make(<stretchy-vector>);
@@ -45,6 +46,12 @@ define function build-open-project
       log-debug("build-open-project: %= is stale", other);
       add-new!($stale-projects, other);
     end;
+  end;
+  // The warning callback is only called for libraries that needed to be compiled, so if
+  // nothing changed we still need to find the warnings from the last time.
+  let library = od/project-library(project);
+  if (library)
+    od/do-compiler-warnings(curry(add-new!, warnings), project, library);
   end;
   warnings
 end function;
@@ -73,15 +80,24 @@ define function ensure-project-open
  => (project :: false-or(od/<project-object>), project-name :: <string>, opened? :: <boolean>)
   let project-name = find-project-name(file);
   log-debug("ensure-project-open: Found project name %=", project-name);
-  let project = element($projects, project-name, default: #f);
+  let (project, opened?) = ensure-library-open(file, project-name);
+  values(project, project-name, opened?)
+end function;
+
+// Find the project for the library named `name`, opening it if it isn't already open.
+// `file` is any file in the same workspace.
+define function ensure-library-open
+    (file :: <file-locator>, name :: <string>)
+ => (project :: false-or(od/<project-object>), opened? :: <boolean>)
+  let project = element($projects, name, default: #f);
   if (project)
-    values(project, project-name, #f)
+    values(project, #f)
   else
-    let project = lsp-open-project(file, project-name);
+    let project = lsp-open-project(file, name);
     if (project)
-      $projects[project-name] := project;
+      $projects[name] := project;
     end;
-    values(project, project-name, project & #t)
+    values(project, project & #t)
   end
 end function;
 
