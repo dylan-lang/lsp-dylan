@@ -16,17 +16,10 @@ define variable *dylan-compiler* :: false-or(<command-line-server>) = #f;
 // the library's files is opened, and then stays open.
 define constant $projects :: <string-table> = make(<string-table>);
 
-define variable *library* = #f;
-
 define function start-compiler
     (input-stream, output-stream) => (server :: <command-line-server>)
   od/make-environment-command-line-server(input-stream: input-stream,
                                           output-stream: output-stream)
-end function;
-
-// Execute a single 'command-line' style command on the server
-define function run-compiler(server, string :: <string>) => ()
-  execute-command-line(server, string);
 end function;
 
 // Open projects whose compiler database was discarded when a library they use was built.
@@ -208,24 +201,6 @@ define function get-location
     (project :: od/<project-object>, object :: od/<environment-object>)
  => (location :: <source-location>)
   od/environment-object-source-location(project, object);
-end function;
-
-define function list-all-package-names ()
-  local method collect-project
-            (dir :: <pathname>, filename :: <string>, type :: <file-type>)
-          if (type == #"file")
-            if (last(filename) ~= '~')
-              log-debug("%s", filename);
-            end;
-          end;
-        end;
-  let regs = od/find-registries(as(<string>, target-platform-name()));
-  let reg-paths = map(od/registry-location, regs);
-  for (reg-path in reg-paths)
-    if (file-exists?(reg-path))
-      do-directory(collect-project, reg-path);
-    end;
-  end;
 end function;
 
 define method n (project, x :: od/<environment-object>)

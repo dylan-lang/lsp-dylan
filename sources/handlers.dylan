@@ -744,10 +744,6 @@ define handler exit
   session.session-state := $session-killed;
 end handler;
 
-
-ignore(*library*, run-compiler, list-all-package-names, document-lines-setter,
-       show-warning, show-log, show-error);
-
 // Local Variables:
 // indent-tabs-mode: nil
 // End:
