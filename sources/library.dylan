@@ -2,27 +2,19 @@ Module: dylan-user
 
 define library lsp-dylan
   use build-system;
-  use command-line-parser;
   use commands;
   use common-dylan;
-  use dfmc-back-end-implementations;
+  use dfmc-back-end-implementations; // Not used by name, but builds need the back ends.
   use dfmc-common;
   use dfmc-reader;
   use dylan;
   use deft;
   use environment-commands;
-  use environment-internal-commands;
   use environment-protocols;
   use file-source-records;
   use io;
   use json;
-  use lisp-reader;
   use logging;
-  use network;
-  use registry-projects;
-  use release-info;
-  use source-records;
-  //use stack-walker;
   use strings;
   use system;
 
@@ -45,7 +37,6 @@ define module lsp-dylan-impl
   use common-dylan;
   use file-source-records;
   use file-system;
-  use format-out;
   use format;
   use json;
   use locators;
@@ -56,7 +47,6 @@ define module lsp-dylan-impl
   use standard-io;
   use streams;
   use strings;
-  use threads;
   use workspaces, prefix: "ws/";
 
   // Modules in Open Dylan proper (not those in opendylan/sources/lib) use the od/ prefix.
@@ -66,7 +56,6 @@ define module lsp-dylan-impl
   use dfmc-reader, prefix: "od/";
   use environment-commands, prefix: "od/";
   use environment-protocols, prefix: "od/";
-  use registry-projects, prefix: "od/";
 
   // For test suite.
   export
@@ -75,7 +64,6 @@ define module lsp-dylan-impl
     find-library-containing-file,
     session-id,
     json,
-    send-raw-message,
     send-request,
     <stdio-session>,
       session-output-stream;

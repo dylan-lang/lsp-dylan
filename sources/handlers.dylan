@@ -79,18 +79,6 @@ end handler;
 // Here also we will start the compiler session.
 define handler initialized
     (session :: <session>, id, params)
-  /* Commented out because we don't need to do this (yet)
-  let hregistration = json("id", "dylan-reg-hover",
-                           "method", "textDocument/hover");
-  let oregistration = json("id", "dylan-reg-open",
-                           "method", "textDocument/didOpen");
-
-  send-request(session, "client/registerCapability", json("registrations", list(hregistration, oregistration)),
-               callback: method(session, params)
-                           log-debug("Callback called back..%s", session);
-                           show-info(session, "Thanks la")
-                         end);
-*/
   show-info(session, "Dylan LSP server started.");
   let in-stream = make(<string-stream>);
   let out-stream = make(<string-stream>, direction: #"output");
@@ -428,14 +416,14 @@ define handler textDocument/declaration
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
     if (symbol)
-      let lookups = lookup-symbol(session, doc.document-project, symbol, module: module);
+      let lookups = lookup-symbol(doc.document-project, symbol, module: module);
       if (~empty?(lookups))
         location := first(lookups);
       else
         log-debug("textDocument/declaration: symbol %=, not found", symbol);
       end;
     else
-      log-debug("textDocument/declaration: symbol is #f, nothing to lookup", symbol);
+      log-debug("textDocument/declaration: no symbol at position, nothing to look up");
       show-info(session, "No symbol found at current position.");
     end;
   end;
@@ -457,12 +445,12 @@ define handler textDocument/definition
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
     if (symbol)
-      locations := lookup-symbol(session, doc.document-project, symbol, module: module);
+      locations := lookup-symbol(doc.document-project, symbol, module: module);
       if (empty?(locations))
         log-debug("textDocument/definition: symbol %=, not found", symbol);
       end;
     else
-      log-debug("textDocument/definition: symbol is #f, nothing to lookup", symbol);
+      log-debug("textDocument/definition: no symbol at position, nothing to look up");
       show-info(session, "No symbol found at current position.");
     end;
   end;
@@ -551,7 +539,7 @@ define method document-module
   document.%document-module
     | if (document.document-project)
         let file = file-uri-to-locator(document.document-uri);
-        let (mod, lib) = od/file-module(document.document-project, file);
+        let mod = od/file-module(document.document-project, file);
         mod & (document.%document-module := mod)
       end
 end method;
@@ -561,13 +549,12 @@ define function register-file
     (uri, contents) => (document :: <open-document>)
   log-debug("register-file(%=)", uri);
   let lines = split-lines(contents);
-  let doc = make(<open-document>, uri: uri, lines: lines);
-  $documents[uri] := doc;
+  $documents[uri] := make(<open-document>, uri: uri, lines: lines);
 end function;
 
 // Characters that are part of the Dylan "name" BNF.
 define constant $dylan-name-characters
-  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIHJLKMNOPQRSTUVWXYZ0123456789!&*<>|^$%@_-+~?/=";
+  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!&*<>|^$%@_-+~?/=";
 
 // Given a document and a position, find the Dylan name (identifier) that is at
 // (or immediately precedes) this position. If the position is, for example,
@@ -604,7 +591,7 @@ end function;
 // where it is defined
 // Each one is in a format compatible with LSP's Location object
 define function lookup-symbol
-    (session, project :: od/<project-object>, symbol :: <string>, #key module)
+    (project :: od/<project-object>, symbol :: <string>, #key module)
  => (symbols :: <sequence>)
   let object = get-environment-object(project, symbol, module: module);
   if (object)

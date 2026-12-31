@@ -144,7 +144,7 @@ define function lsp-open-project
   if (~project)
     log-debug("lsp-open-project: project did't open");
   else
-    let (mod, lib) = project & od/file-module(project, file);
+    let (mod, lib) = od/file-module(project, file);
     log-debug("lsp-open-project: mod = %=, lib = %=", mod, lib);
     log-debug("lsp-open-project: Try Module: %=, Library: %=",
               mod & od/environment-object-primitive-name(project, mod),
@@ -219,29 +219,12 @@ define function get-location
   od/environment-object-source-location(project, object);
 end function;
 
-define method n (project, x :: od/<environment-object>)
-  // for debugging!
-  let s = od/print-environment-object-to-string(project, x);
-  format-to-string("%s%s", object-class(x), s);
-end;
-
-define method n (project, x :: <string>)
-  format-to-string("\"%s\"", x)
-end;
-
-define method n (project, x :: <locator>)
-  format-to-string("locator:\"%s\"", as(<string>, x))
-end;
-
-define method n (project, x == #f)
-  "#f"
-end;
-
 define function get-environment-object
     (project :: od/<project-object>, symbol-name :: <string>, #key module)
  => (object :: false-or(od/<environment-object>))
   let library = od/project-library(project);
-  log-debug("%s -> module is %s", symbol-name, n(project, module));
+  log-debug("get-environment-object: looking up %s in module %s", symbol-name,
+            module & od/print-environment-object-to-string(project, module));
   od/find-environment-object(project, symbol-name,
                              library: library, module: module);
 end function;
