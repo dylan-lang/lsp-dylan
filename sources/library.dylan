@@ -62,6 +62,7 @@ define module lsp-dylan-impl
     file-used-libraries,
     find-dependents,
     find-library-containing-file,
+    invoke-message-handler,
     session-id,
     json,
     send-request,

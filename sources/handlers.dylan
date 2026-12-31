@@ -33,8 +33,8 @@ define macro handler-definer
       end }
 end macro;
 
-// Call the handler for the method `name`. If there's an error in the handler it's logged,
-// and no response is sent, unless *debug-mode?* is true.
+// Call the handler for the method `name`. If there's an error in the handler, log it and,
+// for a request, send an error response, unless *debug-mode?* is true.
 define function invoke-message-handler
     (name :: <string>, session :: <session>, id, params) => ()
   let fn = element($lsp-message-handlers, name, default: #f);
@@ -44,6 +44,10 @@ define function invoke-message-handler
     exception (err :: <error>, test: method (_) ~*debug-mode?* end)
       log-error("Error handling message %= (id=%s): %s",
                 name, id, err);
+      if (id)
+        send-error-response(session, id, $internal-error,
+                            error-message: format-to-string("%s", err));
+      end;
     end;
   else
     // Respond to any other request with a not-implemented error.
@@ -222,6 +226,7 @@ define handler textDocument/hover
     let uri = params["textDocument"]["uri"];
     log-debug("textDocument/hover: document %= not found", uri);
     show-error(session, "Document not found: %s", uri);
+    send-response(session, id, $null);
   else
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
