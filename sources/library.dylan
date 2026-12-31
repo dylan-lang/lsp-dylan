@@ -65,6 +65,7 @@ define module lsp-dylan-impl
     invoke-message-handler,
     session-id,
     json,
+    receive-message,
     send-request,
     <stdio-session>,
       session-output-stream;

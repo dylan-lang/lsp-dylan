@@ -148,7 +148,7 @@ define handler initialized
     log-debug("initialized: %s=%s", var, environment-variable(var));
   end;
   send-request(session, "workspace/workspaceFolders", #f,
-               callback: handle-workspace/workspaceFolders);
+               callback: receive-workspace-folders);
   *dylan-compiler* := start-compiler(in-stream, out-stream);
 end handler;
 
@@ -169,12 +169,12 @@ define handler exit
 end handler;
 
 // This is the callback for the "workspace/workspaceFolders" request that the server
-// sends, above, rather than a handler for a message that the client initiates.
-define handler workspace/workspaceFolders
-    (session :: <session>, id, params)
+// sends, above.
+define function receive-workspace-folders
+    (session :: <session>, id, folders) => ()
   // TODO: handle multi-folder workspaces.
-  log-debug("Workspace folders were received: %=", params);
-end handler;
+  log-debug("Workspace folders were received: %s", print-json-to-string(folders));
+end function;
 
 define handler workspace/didChangeConfiguration
     (session :: <session>, id, params)
