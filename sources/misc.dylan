@@ -1,8 +1,8 @@
 Module: lsp-dylan-impl
-Synopsis: The ubiquitous misc.
+Synopsis: Global options, and conversion between URIs and locators
 
 
-// Server started with --debug command line option? If true, let the server
+// Server started with --debug-server command line option? If true, let the server
 // crash and display a backtrace in the LSP stderr buffer instead of logging
 // the error.
 define variable *debug-mode?* :: <boolean> = #f;
@@ -25,7 +25,7 @@ define function ensure-trailing-slash
   end
 end function;
 
-// Turn a URL string received from the client into file or directory locator,
+// Turn a URL string received from the client into a file or directory locator,
 // depending on whether it ends in a '/' character.
 define function file-uri-to-locator
     (url :: <string>) => (loc :: <locator>)

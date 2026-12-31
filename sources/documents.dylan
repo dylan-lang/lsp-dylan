@@ -16,6 +16,7 @@ define class <open-document> (<object>)
   // Computed lazily from %document-project.
   slot %document-module :: false-or(od/<module-object>) = #f,
     init-keyword: module:;
+  // The current text, which may not have been saved, without line terminators.
   slot document-lines :: <sequence>,
     required-init-keyword: lines:;
 end class;
@@ -42,6 +43,8 @@ define method document-project-setter
   document.%document-project := project
 end method;
 
+// The module that names in the document are looked up in, or #f if it isn't known, for
+// example because the file isn't part of the project.
 define method document-module
     (document :: <open-document>) => (module :: false-or(od/<module-object>))
   if (document.document-project)
@@ -55,7 +58,7 @@ define method document-module
       end
 end method;
 
-
+// Remember the contents of a document that the client opened.
 define function register-file
     (uri, contents) => (document :: <open-document>)
   log-debug("register-file(%=)", uri);
@@ -70,7 +73,7 @@ define constant $dylan-name-characters
 // Given a document and a position, find the Dylan name (identifier) that is at
 // (or immediately precedes) this position. If the position is, for example,
 // the open paren following a function name, we should still find the name. If
-// there is no name at position, return #f.
+// there is no name at position, return #f. Line and column are zero-based.
 define function symbol-at-position
     (doc :: <open-document>, line, column) => (symbol :: false-or(<string>))
   if (line >= 0

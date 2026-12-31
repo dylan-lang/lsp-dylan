@@ -1,8 +1,9 @@
 Module: lsp-dylan-impl
-Synopsis: Language Server Protocol (LSP) server for Dylan
+Synopsis: Main loop of the Dylan Language Server Protocol (LSP) server
 Author: Peter
 Copyright: 2019
 
+// Run the server, on standard input and output, until the client tells it to exit.
 define function lsp-server-top-level
     (#key debug-server? = #t, debug-opendylan? = #t, build-dependents? = #t) => ()
   *debug-mode?* := debug-server?;
@@ -22,6 +23,7 @@ define function lsp-server-top-level
   end;
 end function;
 
+// Process messages until the client sends "initialize". Only that and "exit" are valid.
 define function lsp-pre-init-state-loop
     (session :: <session>) => ()
   while (session.session-state == $session-preinit)
@@ -38,6 +40,7 @@ define function lsp-pre-init-state-loop
   end while;
 end function;
 
+// Process messages until the client sends "exit".
 define function lsp-active-state-loop
     (session :: <session>) => ()
   while (session.session-state == $session-active)
@@ -48,6 +51,8 @@ define function lsp-active-state-loop
   end while;
 end function;
 
+// Process messages after the client sends "shutdown". Only "exit" is valid. This is never
+// needed yet because there is no handler for "shutdown".
 define function lsp-shutdown-state-loop
     (session :: <session>) => ()
   block (return)
@@ -58,7 +63,7 @@ define function lsp-shutdown-state-loop
         log-debug("Dylan LSP server exiting");
         return();
       else
-        // Respond to any other request with an not-implemented error.
+        // Respond to any other request with an invalid-request error.
         // Drop notifications, which are distinguished by not having an id.
         log-debug("lsp-shutdown-state-loop: %s method %= is not yet implemented.",
                   if (id) "Request" else "Notification" end,

@@ -29,9 +29,9 @@ define function main
   block ()
     parse-command-line(command, application-arguments());
 
-    // Log to stderr so it shows up in the *dylan-lsp::stderr* buffer.  Log to
+    // Log to stderr so it shows up in the *lsp-dylan::stderr* buffer.  Log to
     // a rolling temp file so we have a history and because I've seen the Emacs
-    // LSP client's *dylan-lsp::stderr* buffer not be kept up to date when the
+    // LSP client's *lsp-dylan::stderr* buffer not be kept up to date when the
     // process restarts.
     let file-target = make(<rolling-file-log-target>,
                            pathname: command.log-file);

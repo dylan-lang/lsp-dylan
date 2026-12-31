@@ -1,15 +1,28 @@
 Module: lsp-dylan-impl
-Synopsis: Language Server Protocol (LSP) server for Dylan
+Synopsis: Handlers for the messages that the client sends
 Author: Peter
 Copyright: 2019
 
 // Handlers are roughly grouped together by type. For example, initialization,
 // textDocument/*, workspace/*, etc.
+//
+// Requests have an id, and handlers for them must call send-response or
+// send-error-response with that id, or else the client waits for a response.
+// Notifications have no id, so id is #f, and they must not be responded to.
 
 // Maps handler name strings like "textDocument/definition" to the
 // corresponding handler function.
 define constant $lsp-message-handlers = make(<string-table>);
 
+// Define a function named handle-<name> and register it as the handler for the LSP
+// method <name>. For example,
+//
+//   define handler textDocument/hover
+//       (session :: <session>, id, params)
+//     ...
+//   end handler;
+//
+// `params` is the "params" attribute of the message, or #f if it has none.
 define macro handler-definer
     { define handler ?:name (?args:*) ?:body end }
  => { define function "handle-" ## ?name (?args) ?body end;
@@ -20,6 +33,8 @@ define macro handler-definer
       end }
 end macro;
 
+// Call the handler for the method `name`. If there's an error in the handler it's logged,
+// and no response is sent, unless *debug-mode?* is true.
 define function invoke-message-handler
     (name :: <string>, session :: <session>, id, params) => ()
   let fn = element($lsp-message-handlers, name, default: #f);
@@ -31,7 +46,7 @@ define function invoke-message-handler
                 name, id, err);
     end;
   else
-    // Respond to any other request with an not-implemented error.
+    // Respond to any other request with a not-implemented error.
     // Drop notifications, which are distinguished by not having an id.
     log-debug("%s method %= is not yet implemented.",
               if (id) "Request" else "Notification" end,
@@ -49,9 +64,9 @@ end function;
 // https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#initialize
 define handler initialize
     (session :: <session>, id, params)
-  // The very first received message is "initialize" (I think), and it seems
-  // that for some reason it doesn't get logged, so log params here. The params
-  // for this method are copious, so we log them with pretty printing.
+  // receive-raw-message doesn't log this message because tracing is off until we
+  // process the "trace" parameter, below, so log it here. The params for this
+  // method are copious, so we log them with pretty printing.
   log-debug("initialize(%=, %=, %s)",
             session, id,
             with-output-to-string (s)
@@ -109,10 +124,9 @@ end handler;
 //
 // Example: {"jsonrpc":"2.0","method":"initialized","params":{}}
 //
-// Here we will register the dynamic capabilities of the server with the client.
-// Note we don't do this yet, any capabilities are registered statically in the
-// 'initialize' message.
-// Here also we will start the compiler session.
+// Start the compiler session. This is also where we could register capabilities
+// dynamically, with a "client/registerCapability" request, but for now they're
+// all in the response to the 'initialize' message.
 define handler initialized
     (session :: <session>, id, params)
   show-info(session, "Dylan LSP server started.");
@@ -135,11 +149,15 @@ define handler initialized
   *dylan-compiler* := start-compiler(in-stream, out-stream);
 end handler;
 
+// The client wants the server to exit.
+// https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#exit
 define handler exit
     (session :: <session>, id, params)
   session.session-state := $session-killed;
 end handler;
 
+// This is the callback for the "workspace/workspaceFolders" request that the server
+// sends, above, rather than a handler for a message that the client initiates.
 define handler workspace/workspaceFolders
     (session :: <session>, id, params)
   // TODO: handle multi-folder workspaces.
@@ -169,6 +187,8 @@ define handler workspace/didChangeConfiguration
   // TODO do something with this info.
 end handler;
 
+// Maps text in the compiler's description of a symbol to the text that replaces it in
+// hover messages. This removes the module and library from names in the dylan module.
 // TODO: make this configurable.
 define constant *module-name-replacements*
   = begin
@@ -219,6 +239,8 @@ define handler textDocument/hover
   end if;
 end handler;
 
+// A document was opened. Open the project for the library that contains it, if it isn't
+// open yet.
 // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_didOpen
 define handler textDocument/didOpen
     (session :: <session>, id, params)
@@ -304,7 +326,7 @@ define handler textDocument/didChange
   end;
 end handler;
 
-// Apply a sequence of changes to a document. Each change is a
+// Apply one change to a document. The change is a
 // TextDocumentContentChangeEvent json object that has a "text" attribute and optional
 // "range" attribute. If there is no range then text contains the entire new document.
 define function apply-change
@@ -410,9 +432,9 @@ define handler textDocument/references
   send-response(session, id, locations);
 end handler;
 
-// Lookup a symbol, return a sequence of all the locations
-// where it is defined
-// Each one is in a format compatible with LSP's Location object
+// Look up a symbol and return a sequence of all the locations where it is defined, as LSP
+// Location objects. If it's a generic function the first one is the generic function
+// itself, unless it's implicitly defined, and the others are its methods.
 define function lookup-symbol
     (project :: od/<project-object>, symbol :: <string>, #key module)
  => (symbols :: <sequence>)

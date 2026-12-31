@@ -22,6 +22,7 @@ define function build-dependents
   end;
 end function;
 
+// Build `project`, the project for the library named `name`, and tell the client the result.
 define function build-and-publish-diagnostics
     (session :: <session>, project :: od/<project-object>, name :: <string>) => ()
   let warnings = build-open-project(project);
@@ -37,8 +38,10 @@ end function;
 // whose build reported them.
 define constant $diagnostics-projects :: <string-table> = make(<string-table>);
 
+// Send the client the warnings from a build of `project`, and clear diagnostics from
+// previous builds that no longer apply.
 // https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#textDocument_publishDiagnostics
-// htt ps://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#diagnostic
+// https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#diagnostic
 define function publish-diagnostics
      (session :: <session>, project :: od/<project-object>, warnings :: <sequence>) => ()
   // Since textDocument/publishDiagnostics has a uri parameter it seems we have

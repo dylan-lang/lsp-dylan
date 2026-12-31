@@ -13,7 +13,7 @@ define constant $diagnostic-severity-warning = 2;
 
 // --- ErrorCodes ---
 
-// Define by JSON
+// Defined by JSONRPC
 define constant $parse-error :: <integer> = -32700;
 define constant $invalid-request :: <integer> = -32600;
 define constant $method-not-found :: <integer> = -32601;
