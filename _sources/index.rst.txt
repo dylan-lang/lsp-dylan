@@ -63,14 +63,24 @@ associated with the file you're editing when you turn on LSP in your editor. It
 assumes you are using a `deft <https://github.com/dylan-lang/deft>`_ workspace
 and searches for a project to open as follows:
 
-1. If there is a :file:`workspace.json` file and that file has a
-   ``"default-library"`` property, the specified library is opened.
+1. If the workspace's registry has a library that contains the file, that library is
+   opened. If more than one library contains the file, the workspace's default library is
+   preferred.  Run ``deft update`` after adding a new library so that it is in the
+   registry.
 
-2. It uses :program:`deft` to choose a library defined in the workspace. This
-   is `generally
+2. If no library contains the file, for example because it hasn't been added to a
+   :file:`.lid` file yet, the workspace's default library is opened. This is the value of
+   the ``"default-library"`` property in the :file:`workspace.json` file, if there is
+   one. Otherwise :program:`deft` chooses a library defined in the workspace. This is
+   `generally
    <https://github.com/dylan-lang/deft/blob/86583a27d1b63d1480a8c57e46d0dd249d131515/sources/workspaces/workspaces.dylan#L145>`_
-   the test suite library, if one exists; otherwise it chooses a project
-   arbitrarily.
+   the test suite library, if one exists; otherwise it chooses a project arbitrarily.
+
+A project is opened for each library the first time you open one of its files, so files
+from several libraries can be open at the same time. Saving a file builds the library
+that contains it, and any libraries that library uses. It doesn't build libraries that
+use it, such as its test suite; save a file in one of those to see any new warnings
+there.
 
 Normally you shouldn't need to set any environment variables; everything is
 derived from the full pathname to the :program:`dylan-compiler` executable,
