@@ -248,7 +248,7 @@ define handler textDocument/didOpen
   let uri = textDocument["uri"];
   if (textDocument["languageId"] ~= "dylan")
     // Not sure how we would ever end up here, but...
-    show-info("Ignoring non Dylan file: %s", uri)
+    show-info(session, "Ignoring non Dylan file: %s", uri)
   else
     let text = textDocument["text"];
     let document = register-file(uri, text); // TODO(cgay): check if already registered first.
