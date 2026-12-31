@@ -184,7 +184,7 @@ define handler textDocument/hover
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
     let hover = if (symbol)
-                  let txt = describe-symbol(symbol, module: module);
+                  let txt = describe-symbol(doc.document-project, symbol, module: module);
                   if (txt)
                     let msg = format-hover-message(txt);
                     json("contents", make-lsp-markup-content(msg, markdown?: #f));
@@ -207,28 +207,23 @@ define handler textDocument/didOpen
     show-info("Ignoring non Dylan file: %s", uri)
   else
     let text = textDocument["text"];
-    register-file(uri, text);   // TODO(cgay): check if already registered first.
+    let document = register-file(uri, text); // TODO(cgay): check if already registered first.
     let file = file-uri-to-locator(uri);
-    if (*project*)
-      let (mod, lib) = od/file-module(*project*, file);
-      if (mod)
-        log-debug("textDocument/didOpen: %s belongs to project %s (module: %s)", file, *project*, mod);
-      else
-        log-debug("textDocument/didOpen: File %s not found in project %s.", file, *project*);
-        show-error(session, "File %s not found in project %s.", file, *project*);
-      end;
+    let (project, name, opened?) = ensure-project-open(file);
+    document.document-project := project;
+    if (~project)
+      show-error(session, "Couldn't open project %=."
+                   " Try running `deft update` and `deft build -a`.", name);
+    elseif (opened?)
+      show-info(session, "Opened project %s", name);
     else
-      let (project, name) = lsp-open-project(session, file);
-      if (project)
-        *project* := project;
-        show-info(session, "Opened project %s", name);
-      elseif (name)
-        show-error(session, "Couldn't open project %=."
-                     " Try running `deft update` and `deft build -a`.", name);
+      let module = document.document-module;
+      if (module)
+        log-debug("textDocument/didOpen: %s belongs to project %s (module: %s)",
+                  file, name, module);
       else
-        show-error(session, "Couldn't determine which project to open."
-                     " Try running `deft update` and `deft build -a`.");
-        log-debug("textDocument/didOpen: No project found for %s", file);
+        log-debug("textDocument/didOpen: File %s not found in project %s.", file, name);
+        show-error(session, "File %s not found in project %s.", file, name);
       end;
     end if;
   end if;
@@ -236,50 +231,43 @@ end handler;
 
 // A document was saved. For Emacs, this is called when M-x lsp is executed on a new
 // file. For now we don't care about the message at all, we just trigger a compilation of
-// the associated project (if any) unconditionally.
+// the project that contains the file.
 // https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#textDocument_didSave
 define handler textDocument/didSave
     (session :: <session>, id, params)
   let textDocument = params["textDocument"];
   let uri = textDocument["uri"];
-  let file = file-uri-to-locator(uri);
-  let project = find-project-name(file);
-  log-debug("textDocument/didSave: URI %s, project %=", uri, project);
+  // Look for the project again, rather than using document-project, because the file may
+  // have been added to a library since it was opened.
+  let (project, name) = ensure-project-open(file-uri-to-locator(uri));
+  log-debug("textDocument/didSave: URI %s, project = %=", uri, project);
+  let document = element($documents, uri, default: #f);
+  if (document)
+    document.document-project := project;
+  end;
   if (project)
-    let project-object = od/find-project(project);
-    log-debug("textDocument/didSave: project = %=", project-object);
-    if (project-object)
-      let warnings = make(<stretchy-vector>);
-      od/build-project(project-object,
-                       link?: #f,
-                       warning-callback: curry(add!, warnings),
-                       error-handler: method (kind :: <symbol>, message :: <string>)
-                                        log-debug("%s: %s", kind, message);
-                                      end);
-      log-debug("textDocument/didSave: done building %=", project);
-      show-info(session, "Build complete, %s warning%s",
-                if (empty?(warnings)) "no" else warnings.size end,
-                if (warnings.size == 1) "" else "s" end);
-      publish-diagnostics(session, uri, warnings);
-    else
-      show-error(session, "Project %s not found.", project);
-    end;
+    let warnings = build-open-project(project);
+    log-debug("textDocument/didSave: done building %=", project);
+    show-info(session, "Build of %s complete, %s warning%s",
+              name,
+              if (empty?(warnings)) "no" else warnings.size end,
+              if (warnings.size == 1) "" else "s" end);
+    publish-diagnostics(session, project, warnings);
   else
-    log-debug("textDocument/didSave: project not found for %=", uri);
-    show-error(session, "Project %s not found.", project);
+    show-error(session, "Couldn't open project %=, so %s was not compiled.", name, uri);
   end;
 end handler;
 
-define variable *previous-warnings-by-uri* = #f;
+// Maps the URI of each file that currently has diagnostics in the client to the project
+// whose build reported them.
+define constant $diagnostics-projects :: <string-table> = make(<string-table>);
 
 // https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#textDocument_publishDiagnostics
 // htt ps://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#diagnostic
 define function publish-diagnostics
-     (session :: <session>, uri :: <string>, warnings :: <sequence>) => ()
+     (session :: <session>, project :: od/<project-object>, warnings :: <sequence>) => ()
   // Since textDocument/publishDiagnostics has a uri parameter it seems we have
   // to send warnings separately for each file that has them.
-  let context = server-context(*dylan-compiler*);
-  let project = od/context-project(context);
   local
     method source-uri (loc)
       let sr = loc & loc.source-location-source-record;
@@ -339,17 +327,26 @@ define function publish-diagnostics
                       json("uri", uri,
                            "diagnostics", diagnostics));
   end;
-  // Clear diagnostics for URIs that no longer have any.
-  if (*previous-warnings-by-uri*)
-    for (_ keyed-by old-uri in *previous-warnings-by-uri*)
-      if (~element(warnings-by-uri, old-uri, default: #f))
-        send-notification(session, "textDocument/publishDiagnostics",
-                          json("uri", old-uri,
-                               "diagnostics", #[]));
-      end;
+  // Clear diagnostics for URIs that no longer have any, but leave those of other projects
+  // alone. Building a project also builds the libraries it uses, so diagnostics for this
+  // project's own files may have been reported by a different project.
+  let source-uris = map(method (source-record)
+                          locator-to-file-uri(source-record.source-record-location)
+                        end,
+                        od/project-sources(project));
+  for (old-uri in key-sequence($diagnostics-projects))
+    if (~element(warnings-by-uri, old-uri, default: #f)
+          & ($diagnostics-projects[old-uri] == project
+               | member?(old-uri, source-uris, test: \=)))
+      send-notification(session, "textDocument/publishDiagnostics",
+                        json("uri", old-uri,
+                             "diagnostics", #[]));
+      remove-key!($diagnostics-projects, old-uri);
     end;
   end;
-  *previous-warnings-by-uri* := warnings-by-uri;
+  for (_ keyed-by uri in warnings-by-uri)
+    $diagnostics-projects[uri] := project;
+  end;
 end function;
 
 // I (cgay) am not sure what we're meant to do with these messages. Theoretically we
@@ -406,7 +403,7 @@ define handler textDocument/declaration
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
     if (symbol)
-      let lookups = lookup-symbol(session, symbol, module: module);
+      let lookups = lookup-symbol(session, doc.document-project, symbol, module: module);
       if (~empty?(lookups))
         location := first(lookups);
       else
@@ -435,7 +432,7 @@ define handler textDocument/definition
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
     if (symbol)
-      locations := lookup-symbol(session, symbol, module: module);
+      locations := lookup-symbol(session, doc.document-project, symbol, module: module);
       if (empty?(locations))
         log-debug("textDocument/definition: symbol %=, not found", symbol);
       end;
@@ -463,14 +460,15 @@ define handler textDocument/references
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
     if (symbol)
-      let env-object = get-environment-object(symbol, module: module);
+      let env-object = get-environment-object(doc.document-project, symbol, module: module);
       if (~env-object)
         show-error(session, "No definition found for %=", symbol);
       else
-        let references = all-references(env-object, include-self?: include-declaration);
+        let references = all-references(doc.document-project, env-object,
+                                        include-self?: include-declaration);
         if (~empty?(references))
           locations := map(method(reference)
-                             let source-location = get-location(reference);
+                             let source-location = get-location(doc.document-project, reference);
                              source-location-to-lsp-location(source-location);
                            end, references);
         end;
@@ -488,6 +486,10 @@ define class <open-document> (<object>)
   // The original URI string passed to us by the client to open this document.
   constant slot document-uri :: <string>,
     required-init-keyword: uri:;
+  // The project in which to look up names used in this document, or #f if it couldn't be
+  // opened.
+  slot %document-project :: false-or(od/<project-object>) = #f;
+  // Computed lazily from %document-project.
   slot %document-module :: false-or(od/<module-object>) = #f,
     init-keyword: module:;
   slot document-lines :: <sequence>,
@@ -502,18 +504,36 @@ define method print-object
 end method;
 
 
+define method document-project
+    (document :: <open-document>) => (project :: false-or(od/<project-object>))
+  document.%document-project
+end method;
+
+define method document-project-setter
+    (project :: false-or(od/<project-object>), document :: <open-document>)
+ => (project :: false-or(od/<project-object>))
+  if (project ~== document.%document-project)
+    document.%document-module := #f; // It belongs to the old project.
+  end;
+  document.%document-project := project
+end method;
+
 define method document-module
     (document :: <open-document>) => (module :: false-or(od/<module-object>))
+  if (document.document-project)
+    ensure-project-current(document.document-project);
+  end;
   document.%document-module
-    | if (*project*)
+    | if (document.document-project)
         let file = file-uri-to-locator(document.document-uri);
-        let (mod, lib) = od/file-module(*project*, file);
+        let (mod, lib) = od/file-module(document.document-project, file);
         mod & (document.%document-module := mod)
       end
 end method;
 
 
-define function register-file (uri, contents)
+define function register-file
+    (uri, contents) => (document :: <open-document>)
   log-debug("register-file(%=)", uri);
   let lines = split-lines(contents);
   let doc = make(<open-document>, uri: uri, lines: lines);
@@ -559,11 +579,12 @@ end function;
 // where it is defined
 // Each one is in a format compatible with LSP's Location object
 define function lookup-symbol
-    (session, symbol :: <string>, #key module) => (symbols :: <sequence>)
-  let object = get-environment-object(symbol, module: module);
+    (session, project :: od/<project-object>, symbol :: <string>, #key module)
+ => (symbols :: <sequence>)
+  let object = get-environment-object(project, symbol, module: module);
   if (object)
-    let defs = all-definitions(*project*, object);
-    let locs = map(get-location, defs);
+    let defs = all-definitions(project, object);
+    let locs = map(curry(get-location, project), defs);
     map(source-location-to-lsp-location, locs);
   else
     #()
@@ -598,13 +619,12 @@ define function textdocumentposition-to-position
   values(doc, line, column)
 end function;
 
-// Find the project library name to open.  Either it is set in the per-directory config
-// (passed in from the client) or the workspace chooses a default library for us.
-// Returns the name of a project or signals an error.
+// Find the name of the library to open for `file`.  Either it is set explicitly in the
+// client's configuration, or it is the library in the file's workspace that contains the
+// file, or, if no library contains the file (for example, because it hasn't been added to
+// a LID file yet), it is the workspace's default library. Signals an error if there is no
+// library to open.
 //
-// TODO(cgay): Really we need to search the LID files to find the file in the
-//   textDocument/didOpen message so we can figure out which library's project
-//   to open.
 // TODO(cgay): This always opens the project via the registry because when it's opened
 //   via the .lid file directly the database doesn't get opened for reasons as yet
 //   unknown.
@@ -616,17 +636,120 @@ define function find-project-name
   else
     let workspace
       = ws/load-workspace(directory: file.locator-directory); // May signal <workspace-error>
-    let library-name
-      = workspace & ws/workspace-default-library-name(workspace);
+    let library-name = find-library-containing-file(workspace, file);
     if (library-name)
-      log-debug("Found deft workspace default library name %=", library-name);
+      log-debug("find-project-name: Library %= contains %s", library-name, file);
       library-name
     else
-      error("Dylan workspace has no default library; no .lid files created yet?"
-              " See https://opendylan.org/package/deft/index.html#workspaces"
-              " for how to configure a default project.");
+      let default-name = ws/workspace-default-library-name(workspace);
+      if (default-name)
+        log-debug("find-project-name: No library contains %s, using workspace default"
+                    " library %=", file, default-name);
+        default-name
+      else
+        error("Dylan workspace has no default library; no .lid files created yet?"
+                " See https://opendylan.org/package/deft/index.html#workspaces"
+                " for how to configure a default project.");
+      end
     end
   end if
+end function;
+
+// Find the library in `workspace` that has `file` as one of its source files. If there is
+// more than one, prefer the workspace's default library and otherwise choose the first one
+// alphabetically, so that the result is predictable.
+//
+// This uses the workspace's registry, which `deft update` creates, because projects are
+// opened via the registry anyway, and it includes the workspace's dependencies. Don't use
+// ws/lids-by-library et al for this. They may install packages, and write messages about
+// it to standard output, which is where LSP messages go.
+define function find-library-containing-file
+    (workspace :: ws/<workspace>, file :: <file-locator>)
+ => (library-name :: false-or(<string>))
+  let file = simplify-locator(file);
+  let names = make(<stretchy-vector>);
+  for (lid-path keyed-by name in registry-lid-files(workspace))
+    block ()
+      if (lid-file-contains?(lid-path, file))
+        add!(names, name);
+      end;
+    exception (err :: <error>)
+      log-warning("Error reading LID file %s: %s", lid-path, err);
+    end;
+  end;
+  if (names.size > 1)
+    log-debug("find-library-containing-file: %s is in libraries %s",
+              file, join(sort(names), ", "));
+    let default-name = ws/workspace-default-library-name(workspace);
+    if (member?(default-name, names, test: \=))
+      default-name
+    else
+      sort(names)[0]
+    end
+  else
+    ~empty?(names) & names[0]
+  end
+end function;
+
+// Return a table that maps the name of each library in the workspace's registry to the
+// locator of its LID file.
+define function registry-lid-files
+    (workspace :: ws/<workspace>) => (lid-files :: <string-table>)
+  let lid-files = make(<string-table>);
+  let abstract-prefix = "abstract://dylan/";
+  local method add-registry-file (directory, name, type)
+          // Platform-specific entries take precedence over generic entries.
+          if (type == #"file" & ~element(lid-files, name, default: #f))
+            let path = merge-locators(as(<file-locator>, name), directory);
+            let line = with-open-file (stream = path)
+                         strip(read-line(stream, on-end-of-stream: ""))
+                       end;
+            if (starts-with?(line, abstract-prefix))
+              line := copy-sequence(line, start: abstract-prefix.size);
+            end;
+            if (~empty?(line))
+              lid-files[name]
+                := simplify-locator(merge-locators(as(<file-locator>, line),
+                                                   ws/workspace-directory(workspace)));
+            end;
+          end;
+        end method;
+  for (platform in list(as(<string>, target-platform-name()), "generic"))
+    let directory = subdirectory-locator(ws/registry-directory(workspace), platform);
+    if (file-exists?(directory))
+      do-directory(add-registry-file, directory);
+    end;
+  end;
+  lid-files
+end function;
+
+// Is `file` listed in the "Files" header of the LID file `lid-path`, or of a LID file it
+// includes via the "LID" header?
+define function lid-file-contains?
+    (lid-path :: <file-locator>, file :: <file-locator>) => (contains? :: <boolean>)
+  local
+    method resolve (name :: <string>) => (path :: <file-locator>)
+      simplify-locator(merge-locators(as(<file-locator>, name),
+                                      lid-path.locator-directory))
+    end,
+    method source-file? (name :: <string>) => (match? :: <boolean>)
+      // The ".dylan" extension is optional in LID files.
+      let name = if (ends-with?(lowercase(name), ".dylan"))
+                   name
+                 else
+                   concatenate(name, ".dylan")
+                 end;
+      resolve(name) = file
+    end,
+    method included-lid-contains? (name :: <string>) => (contains? :: <boolean>)
+      lid-file-contains?(resolve(name), file)
+    end;
+  // The .hdp files for CORBA projects are in the registry before they've been generated.
+  if (file-exists?(lid-path))
+    let headers = read-file-header(lid-path);
+    any?(source-file?, element(headers, #"files", default: #()))
+      | any?(included-lid-contains?, element(headers, #"lid", default: #()))
+  end
 end function;
 
 define handler exit

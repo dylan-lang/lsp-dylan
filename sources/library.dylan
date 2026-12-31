@@ -66,6 +66,7 @@ define module lsp-dylan-impl
 
   // For test suite.
   export
+    find-library-containing-file,
     session-id,
     json,
     send-raw-message,
