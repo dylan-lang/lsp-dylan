@@ -138,13 +138,6 @@ define handler workspace/didChangeConfiguration
   log-debug("Did change configuration");
   log-debug("Settings: %s", print-json-to-string(params));
   // TODO do something with this info.
-  let settings = params["settings"];
-  let dylan-settings = element(settings, "dylan", default: #f);
-  let project-name = dylan-settings
-                       & element(dylan-settings, "project", default: #f);
-  if (project-name & ~empty?(project-name))
-    *project-name* := project-name;
-  end;
 end handler;
 
 // TODO: make this configurable.
@@ -619,40 +612,34 @@ define function textdocumentposition-to-position
   values(doc, line, column)
 end function;
 
-// Find the name of the library to open for `file`.  Either it is set explicitly in the
-// client's configuration, or it is the library in the file's workspace that contains the
-// file, or, if no library contains the file (for example, because it hasn't been added to
-// a LID file yet), it is the workspace's default library. Signals an error if there is no
-// library to open.
+// Find the name of the library to open for `file`.  This is the library in the file's
+// workspace that contains the file or, if no library contains the file (for example,
+// because it hasn't been added to a LID file yet), the workspace's default library.
+// Signals an error if there is no library to open.
 //
 // TODO(cgay): This always opens the project via the registry because when it's opened
 //   via the .lid file directly the database doesn't get opened for reasons as yet
 //   unknown.
 define function find-project-name
     (file :: <file-locator>) => (name :: <string>)
-  if (*project-name*)
-    log-debug("find-project-name: Using explicitly set project name: %s", *project-name*);
-    *project-name*
+  let workspace
+    = ws/load-workspace(directory: file.locator-directory); // May signal <workspace-error>
+  let library-name = find-library-containing-file(workspace, file);
+  if (library-name)
+    log-debug("find-project-name: Library %= contains %s", library-name, file);
+    library-name
   else
-    let workspace
-      = ws/load-workspace(directory: file.locator-directory); // May signal <workspace-error>
-    let library-name = find-library-containing-file(workspace, file);
-    if (library-name)
-      log-debug("find-project-name: Library %= contains %s", library-name, file);
-      library-name
+    let default-name = ws/workspace-default-library-name(workspace);
+    if (default-name)
+      log-debug("find-project-name: No library contains %s, using workspace default"
+                  " library %=", file, default-name);
+      default-name
     else
-      let default-name = ws/workspace-default-library-name(workspace);
-      if (default-name)
-        log-debug("find-project-name: No library contains %s, using workspace default"
-                    " library %=", file, default-name);
-        default-name
-      else
-        error("Dylan workspace has no default library; no .lid files created yet?"
-                " See https://opendylan.org/package/deft/index.html#workspaces"
-                " for how to configure a default project.");
-      end
+      error("Dylan workspace has no default library; no .lid files created yet?"
+              " See https://opendylan.org/package/deft/index.html#workspaces"
+              " for how to configure a default project.");
     end
-  end if
+  end
 end function;
 
 // Find the library in `workspace` that has `file` as one of its source files. If there is

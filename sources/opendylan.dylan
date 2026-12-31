@@ -17,7 +17,6 @@ define variable *dylan-compiler* :: false-or(<command-line-server>) = #f;
 define constant $projects :: <string-table> = make(<string-table>);
 
 define variable *library* = #f;
-define variable *project-name* = #f;
 
 define function start-compiler
     (input-stream, output-stream) => (server :: <command-line-server>)
