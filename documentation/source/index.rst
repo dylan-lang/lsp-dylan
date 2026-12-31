@@ -88,7 +88,7 @@ open in your editor. Libraries outside the workspace, including the packages tha
 The server doesn't respond to other requests during a build. If building the libraries
 that use a widely used library takes too long, start the server with the
 ``--no-build-dependents`` option to build only the library that contains the saved file.
-In Emacs, add it to ``lsp-dylan-extra-command-line-options``.
+In Emacs, set ``lsp-dylan-build-dependents`` to ``nil`` instead.
 
 Normally you shouldn't need to set any environment variables; everything is
 derived from the full pathname to the :program:`dylan-compiler` executable,
@@ -145,6 +145,7 @@ The emacs client has a customization group "lsp-dylan" which is a member of the
 "Language Server (lsp-mode)" group, and has the following variables:
 
 * ``lsp-dylan-exe-pathname``
+* ``lsp-dylan-build-dependents``
 * ``lsp-dylan-extra-command-line-options``
 * ``lsp-dylan-log-pathname``
 * ``lsp-dylan-open-dylan-release``

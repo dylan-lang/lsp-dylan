@@ -21,10 +21,20 @@ Must be an absolute pathname or the binary must be on your PATH."
 
 (defcustom lsp-dylan-extra-command-line-options '()
   "List of command-line options to pass to dylan-lsp-server.
-Possible values are \"--debug-opendylan\", \"--debug-server\" and
-\"--no-build-dependents\".
+Possible values are \"--debug-opendylan\" and \"--debug-server\".
 See `dylan-lsp-server --help` for more information on these options."
   :type '(repeat string))
+
+(defcustom lsp-dylan-build-dependents t
+  "Whether saving a file also builds the libraries that use its library.
+If non-nil, saving a file builds the library that contains it and then
+all libraries in the workspace that use that library, directly or
+indirectly.  If nil, only the library that contains the file, and the
+libraries it uses, are built.  Turn this off if saving a file in a widely
+used library takes too long.
+
+Changes take effect the next time the LSP server is started."
+  :type 'boolean)
 
 (defcustom lsp-dylan-log-pathname nil
   "Pathname of the server's log file.
@@ -54,6 +64,7 @@ used."
   "Generate the command line to start the LSP server"
   (append
    (list lsp-dylan-exe-pathname)
+   (unless lsp-dylan-build-dependents (list "--no-build-dependents"))
    lsp-dylan-extra-command-line-options
    (when lsp-dylan-log-pathname (list "--log" lsp-dylan-log-pathname))))
 
