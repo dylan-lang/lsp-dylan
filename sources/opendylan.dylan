@@ -12,12 +12,9 @@ define constant $open-dylan-user-registries = "OPEN_DYLAN_USER_REGISTRIES";
 
 define variable *dylan-compiler* :: false-or(<command-line-server>) = #f;
 
-// Currently we only support a single open project. This is #f until
-// textDocument/didOpen is first called.
-define variable *project* :: false-or(od/<project-object>) = #f;
-
-define variable *library* = #f;
-define variable *project-name* = #f;
+// Maps library names to open projects. A library's project is opened the first time one of
+// the library's files is opened, and then stays open.
+define constant $projects :: <string-table> = make(<string-table>);
 
 define function start-compiler
     (input-stream, output-stream) => (server :: <command-line-server>)
@@ -25,17 +22,74 @@ define function start-compiler
                                           output-stream: output-stream)
 end function;
 
-// Execute a single 'command-line' style command on the server
-define function run-compiler(server, string :: <string>) => ()
-  execute-command-line(server, string);
+// Open projects whose compiler database was discarded when a library they use was built.
+define constant $stale-projects = make(<stretchy-vector>);
+
+// Build `project`, without linking it, and return the warnings.
+define function build-open-project
+    (project :: od/<project-object>) => (warnings :: <sequence>)
+  let warnings = make(<stretchy-vector>);
+  let others = make(<stretchy-vector>);
+  for (other in $projects)
+    if (other ~== project & od/project-compiler-database(other))
+      add!(others, other);
+    end;
+  end;
+  od/build-project(project,
+                   link?: #f,
+                   warning-callback: curry(add!, warnings),
+                   error-handler: log-project-message);
+  remove!($stale-projects, project);
+  for (other in others)
+    if (~od/project-compiler-database(other))
+      log-debug("build-open-project: %= is stale", other);
+      add-new!($stale-projects, other);
+    end;
+  end;
+  warnings
 end function;
 
-// Open the project containing `file`.
-define function lsp-open-project
-    (session, file :: <file-locator>)
- => (project :: false-or(od/<project-object>), project-name :: false-or(<string>))
+// If the compiler database for `project` was discarded, parse the project's sources to
+// recreate it. This is done when the database is needed, rather than after each build, so
+// that saving a file in a widely used library doesn't have to wait for it.
+define function ensure-project-current
+    (project :: od/<project-object>) => ()
+  if (member?(project, $stale-projects))
+    // Remove it first so that if there's an error it isn't retried for every request.
+    remove!($stale-projects, project);
+    log-debug("ensure-project-current: parsing %=", project);
+    od/parse-project-source(project, error-handler: log-project-message);
+  end;
+end function;
+
+define function log-project-message
+    (kind :: <symbol>, message :: <string>) => ()
+  log-debug("%s: %s", kind, message);
+end function;
+
+// Find the project containing `file`, opening it if it isn't already open.
+define function ensure-project-open
+    (file :: <file-locator>)
+ => (project :: false-or(od/<project-object>), project-name :: <string>, opened? :: <boolean>)
   let project-name = find-project-name(file);
-  log-debug("lsp-open-project: Found project name %=", project-name);
+  log-debug("ensure-project-open: Found project name %=", project-name);
+  let project = element($projects, project-name, default: #f);
+  if (project)
+    values(project, project-name, #f)
+  else
+    let project = lsp-open-project(file, project-name);
+    if (project)
+      $projects[project-name] := project;
+    end;
+    values(project, project-name, project & #t)
+  end
+end function;
+
+// Open the project named `project-name`, using the registry of the workspace that
+// contains `file`.
+define function lsp-open-project
+    (file :: <file-locator>, project-name :: <string>)
+ => (project :: false-or(od/<project-object>))
   let command = make-command(od/<open-project-command>,
                              server: server-context(*dylan-compiler*),
                              file: as(<file-locator>, project-name));
@@ -102,35 +156,39 @@ define function lsp-open-project
     log-debug("lsp-open-project: Database: %=", od/project-compiler-database(project));
   end if;
 
-  values(project, project-name)
+  project
 end function;
 
 // Get a symbol's description from the compiler database.
 // This is used to implement the 'hover' function.
 //
 // Parameters:
+//  project - the project in which to look up the symbol
 //  symbol-name - a <string>
 //  module - a <module-object> or #f
 // Returns:
 //  description - a <string> or #f
 define function describe-symbol
-    (symbol-name :: <string>, #key module) => (description :: false-or(<string>))
-  let env = get-environment-object(symbol-name, module: module);
+    (project :: od/<project-object>, symbol-name :: <string>, #key module)
+ => (description :: false-or(<string>))
+  let env = get-environment-object(project, symbol-name, module: module);
   if (env)
-    od/environment-object-description(*project*, env, module)
+    od/environment-object-description(project, env, module)
   end
 end function;
 
 // Given a definition, make a list of all the places it is used.
 //
 // Parameters:
+//  project - the project in which to look for uses.
 //  object - the <definition-object> to look up.
 //  include-self? If true, the list also includes the source record of the passed-in object.
 // Returns:
 //  A sequence of source records.
 define function all-references
-    (object :: od/<definition-object>, #key include-self?) => (references :: <sequence>)
-  let clients = od/source-form-clients(*project*, object);
+    (project :: od/<project-object>, object :: od/<definition-object>, #key include-self?)
+ => (references :: <sequence>)
+  let clients = od/source-form-clients(project, object);
   if (include-self?)
     add(clients, object)
   else
@@ -140,51 +198,35 @@ end function;
 
 // Given an environment-object, get its source-location
 define function get-location
-    (object :: od/<environment-object>) => (location :: <source-location>)
-  od/environment-object-source-location(*project*, object);
+    (project :: od/<project-object>, object :: od/<environment-object>)
+ => (location :: <source-location>)
+  od/environment-object-source-location(project, object);
 end function;
 
-define function list-all-package-names ()
-  local method collect-project
-            (dir :: <pathname>, filename :: <string>, type :: <file-type>)
-          if (type == #"file")
-            if (last(filename) ~= '~')
-              log-debug("%s", filename);
-            end;
-          end;
-        end;
-  let regs = od/find-registries(as(<string>, target-platform-name()));
-  let reg-paths = map(od/registry-location, regs);
-  for (reg-path in reg-paths)
-    if (file-exists?(reg-path))
-      do-directory(collect-project, reg-path);
-    end;
-  end;
-end function;
-
-define method n (x :: od/<environment-object>)
+define method n (project, x :: od/<environment-object>)
   // for debugging!
-  let s = od/print-environment-object-to-string(*project*, x);
+  let s = od/print-environment-object-to-string(project, x);
   format-to-string("%s%s", object-class(x), s);
 end;
 
-define method n (x :: <string>)
+define method n (project, x :: <string>)
   format-to-string("\"%s\"", x)
 end;
 
-define method n (x :: <locator>)
+define method n (project, x :: <locator>)
   format-to-string("locator:\"%s\"", as(<string>, x))
 end;
 
-define method n (x == #f)
+define method n (project, x == #f)
   "#f"
 end;
 
 define function get-environment-object
-    (symbol-name :: <string>, #key module) => (object :: false-or(od/<environment-object>))
-  let library = od/project-library(*project*);
-  log-debug("%s -> module is %s", symbol-name, n(module));
-  od/find-environment-object(*project*, symbol-name,
+    (project :: od/<project-object>, symbol-name :: <string>, #key module)
+ => (object :: false-or(od/<environment-object>))
+  let library = od/project-library(project);
+  log-debug("%s -> module is %s", symbol-name, n(project, module));
+  od/find-environment-object(project, symbol-name,
                              library: library, module: module);
 end function;
 

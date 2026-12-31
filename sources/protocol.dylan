@@ -49,9 +49,7 @@ end function;
 // --- Message types ---
 
 define constant $message-type-error = 1;
-define constant $message-type-warning = 2;
 define constant $message-type-info = 3;
-define constant $message-type-log = 4;
 
 define method window/show-message
     (msg-type :: <integer>, session :: <session>, fmt :: <string>, #rest args) => ()
@@ -60,10 +58,8 @@ define method window/show-message
   send-notification(session, "window/showMessage", params);
 end method;
 
-define constant show-error   = curry(window/show-message, $message-type-error);
-define constant show-warning = curry(window/show-message, $message-type-warning);
-define constant show-info    = curry(window/show-message, $message-type-info);
-define constant show-log     = curry(window/show-message, $message-type-log);
+define constant show-error = curry(window/show-message, $message-type-error);
+define constant show-info  = curry(window/show-message, $message-type-info);
 
 
 // --- Structures ---

@@ -53,7 +53,10 @@ jobs:
       - name: Bypass Jekyll on GH Pages
         run: sudo touch documentation/build/html/.nojekyll
 
+      # Pull requests only check that the documentation builds. They shouldn't publish
+      # it, and can't if they're from a fork, because their token is read-only.
       - name: Deploy to GitHub Pages
+        if: github.ref == 'refs/heads/master'
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           folder: documentation/build/html
