@@ -67,8 +67,10 @@ define module lsp-dylan-impl
     session-id,
     json,
     locator-to-file-uri,
+    <open-document>,
     receive-message,
     send-request,
     <stdio-session>,
-      session-output-stream;
+      session-output-stream,
+    symbol-at-position;
 end module;
