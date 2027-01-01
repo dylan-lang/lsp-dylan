@@ -33,8 +33,8 @@ define macro handler-definer
       end }
 end macro;
 
-// Call the handler for the method `name`. If there's an error in the handler it's logged,
-// and no response is sent, unless *debug-mode?* is true.
+// Call the handler for the method `name`. If there's an error in the handler, log it and,
+// for a request, send an error response, unless *debug-mode?* is true.
 define function invoke-message-handler
     (name :: <string>, session :: <session>, id, params) => ()
   let fn = element($lsp-message-handlers, name, default: #f);
@@ -44,6 +44,10 @@ define function invoke-message-handler
     exception (err :: <error>, test: method (_) ~*debug-mode?* end)
       log-error("Error handling message %= (id=%s): %s",
                 name, id, err);
+      if (id)
+        send-error-response(session, id, $internal-error,
+                            error-message: format-to-string("%s", err));
+      end;
     end;
   else
     // Respond to any other request with a not-implemented error.
@@ -114,8 +118,7 @@ define handler initialize
                           "textDocumentSync", 1,
                           "declarationProvider", #t,
                           "definitionProvider", #t,
-                          "referencesProvider", #t,
-                          "workspaceSymbolProvider", #t);
+                          "referencesProvider", #t);
   let response-params = json("capabilities", capabilities);
   send-response(session, id, response-params);
 end handler;
@@ -145,8 +148,17 @@ define handler initialized
     log-debug("initialized: %s=%s", var, environment-variable(var));
   end;
   send-request(session, "workspace/workspaceFolders", #f,
-               callback: handle-workspace/workspaceFolders);
+               callback: receive-workspace-folders);
   *dylan-compiler* := start-compiler(in-stream, out-stream);
+end handler;
+
+// The client is about to tell the server to exit. After this only "exit" is valid. There's
+// nothing to clean up, so just respond.
+// https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#shutdown
+define handler shutdown
+    (session :: <session>, id, params)
+  session.session-state := $session-shutdown;
+  send-response(session, id, $null);
 end handler;
 
 // The client wants the server to exit.
@@ -157,25 +169,12 @@ define handler exit
 end handler;
 
 // This is the callback for the "workspace/workspaceFolders" request that the server
-// sends, above, rather than a handler for a message that the client initiates.
-define handler workspace/workspaceFolders
-    (session :: <session>, id, params)
+// sends, above.
+define function receive-workspace-folders
+    (session :: <session>, id, folders) => ()
   // TODO: handle multi-folder workspaces.
-  log-debug("Workspace folders were received: %=", params);
-end handler;
-
-define handler workspace/symbol
-    (session :: <session>, id, params)
-  // TODO this is only a dummy
-  let query = params["query"];
-  log-debug("Query: %s", query);
-  let range = make-lsp-range(make-lsp-position(0, 0), make-lsp-position(0, 5));
-  let symbols = list(json("name", "a-name",
-                          "kind", 13,
-                          "location", json("range", range,
-                                           "uri", "file:///home/peter/Projects/lsp-dylan/lsp-dylan.dylan")));
-  send-response(session, id, symbols);
-end handler;
+  log-debug("Workspace folders were received: %s", print-json-to-string(folders));
+end function;
 
 define handler workspace/didChangeConfiguration
     (session :: <session>, id, params)
@@ -222,6 +221,7 @@ define handler textDocument/hover
     let uri = params["textDocument"]["uri"];
     log-debug("textDocument/hover: document %= not found", uri);
     show-error(session, "Document not found: %s", uri);
+    send-response(session, id, $null);
   else
     let module = doc.document-module;
     let symbol = module & symbol-at-position(doc, line, column);
@@ -248,7 +248,7 @@ define handler textDocument/didOpen
   let uri = textDocument["uri"];
   if (textDocument["languageId"] ~= "dylan")
     // Not sure how we would ever end up here, but...
-    show-info("Ignoring non Dylan file: %s", uri)
+    show-info(session, "Ignoring non Dylan file: %s", uri)
   else
     let text = textDocument["text"];
     let document = register-file(uri, text); // TODO(cgay): check if already registered first.

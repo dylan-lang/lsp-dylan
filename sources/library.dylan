@@ -59,11 +59,15 @@ define module lsp-dylan-impl
 
   // For test suite.
   export
+    file-uri-to-locator,
     file-used-libraries,
     find-dependents,
     find-library-containing-file,
+    invoke-message-handler,
     session-id,
     json,
+    locator-to-file-uri,
+    receive-message,
     send-request,
     <stdio-session>,
       session-output-stream;

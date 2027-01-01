@@ -40,7 +40,7 @@ define function lsp-pre-init-state-loop
   end while;
 end function;
 
-// Process messages until the client sends "exit".
+// Process messages until the client sends "shutdown" or "exit".
 define function lsp-active-state-loop
     (session :: <session>) => ()
   while (session.session-state == $session-active)
@@ -51,8 +51,7 @@ define function lsp-active-state-loop
   end while;
 end function;
 
-// Process messages after the client sends "shutdown". Only "exit" is valid. This is never
-// needed yet because there is no handler for "shutdown".
+// Process messages after the client sends "shutdown". Only "exit" is valid.
 define function lsp-shutdown-state-loop
     (session :: <session>) => ()
   block (return)

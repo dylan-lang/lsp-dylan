@@ -101,8 +101,8 @@ define method table-protocol
 end method;
 
 // Session lifecycle constants. The session is in the preinit state until the client sends
-// "initialize", and "exit" changes the state to killed. Nothing changes the state to
-// shutdown yet because there is no handler for the "shutdown" request.
+// "initialize". Normally the client then sends "shutdown", and "exit" after that, but
+// "exit" by itself changes the state to killed.
 define constant $session-preinit = 1;
 define constant $session-active = 2;
 define constant $session-shutdown = 3;
@@ -130,9 +130,8 @@ define generic receive-raw-message
 // Send a request message.
 // Optionally, register a callback to be called with the response
 // to this message.
-// The callback is called with the same arguments as a function defined with 'define
-// handler': the session, id, and params. Note that receive-message passes the "params"
-// attribute of the response, although JSONRPC puts the result of a request in "result".
+// The callback is called with the session, the id of the request, and the result. If the
+// client responds with an error, it's logged and the callback isn't called.
 define generic send-request
     (session :: <session>, method-name :: <string>, params :: <object>,
      #key callback) => ();
@@ -215,7 +214,13 @@ define method receive-message
         let func = element(session.session-callbacks, id, default: #f);
         if (func)
           remove-key!(session.session-callbacks, id);
-          func(session, id, params);
+          let err = element(message, "error", default: #f);
+          if (err)
+            log-error("Client responded to request %= with an error: %s",
+                      id, print-json-to-string(err));
+          else
+            func(session, id, element(message, "result", default: #f));
+          end;
         end;
       end;
     end while;
