@@ -4,8 +4,9 @@ Author: Peter
 Copyright: 2019
 
 define function lsp-server-top-level
-    (#key debug-server? = #t, debug-opendylan? = #t) => ()
+    (#key debug-server? = #t, debug-opendylan? = #t, build-dependents? = #t) => ()
   *debug-mode?* := debug-server?;
+  *build-dependents?* := build-dependents?;
   if (debug-opendylan?)
     enable-od-environment-debug-logging();
   end;

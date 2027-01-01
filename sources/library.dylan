@@ -6,6 +6,7 @@ define library lsp-dylan
   use commands;
   use common-dylan;
   use dfmc-back-end-implementations;
+  use dfmc-common;
   use dfmc-reader;
   use dylan;
   use deft;
@@ -59,6 +60,9 @@ define module lsp-dylan-impl
   use workspaces, prefix: "ws/";
 
   // Modules in Open Dylan proper (not those in opendylan/sources/lib) use the od/ prefix.
+  use dfmc-common,
+    prefix: "od/",
+    import: { <compilation-record>, compilation-record-module-setter };
   use dfmc-reader, prefix: "od/";
   use environment-commands, prefix: "od/";
   use environment-protocols, prefix: "od/";
@@ -66,6 +70,8 @@ define module lsp-dylan-impl
 
   // For test suite.
   export
+    file-used-libraries,
+    find-dependents,
     find-library-containing-file,
     session-id,
     json,

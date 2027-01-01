@@ -224,32 +224,64 @@ end handler;
 
 // A document was saved. For Emacs, this is called when M-x lsp is executed on a new
 // file. For now we don't care about the message at all, we just trigger a compilation of
-// the project that contains the file.
+// the project that contains the file, and of the projects that use that project.
 // https://microsoft.github.io/language-server-protocol/specifications/specification-3-15/#textDocument_didSave
 define handler textDocument/didSave
     (session :: <session>, id, params)
   let textDocument = params["textDocument"];
   let uri = textDocument["uri"];
+  let file = file-uri-to-locator(uri);
   // Look for the project again, rather than using document-project, because the file may
   // have been added to a library since it was opened.
-  let (project, name) = ensure-project-open(file-uri-to-locator(uri));
+  let (project, name) = ensure-project-open(file);
   log-debug("textDocument/didSave: URI %s, project = %=", uri, project);
   let document = element($documents, uri, default: #f);
   if (document)
     document.document-project := project;
   end;
   if (project)
-    let warnings = build-open-project(project);
-    log-debug("textDocument/didSave: done building %=", project);
-    show-info(session, "Build of %s complete, %s warning%s",
-              name,
-              if (empty?(warnings)) "no" else warnings.size end,
-              if (warnings.size == 1) "" else "s" end);
-    publish-diagnostics(session, project, warnings);
+    build-and-publish-diagnostics(session, project, name);
+    if (*build-dependents?*)
+      // Building the dependents can take a while, so don't make the user wait for the
+      // results from the project they're working on.
+      flush(session);
+      build-dependents(session, file, name);
+    end;
   else
     show-error(session, "Couldn't open project %=, so %s was not compiled.", name, uri);
   end;
 end handler;
+
+// Build all libraries in the workspace that use the library named `name`, which contains
+// `file`, either directly or indirectly.
+define function build-dependents
+    (session :: <session>, file :: <file-locator>, name :: <string>) => ()
+  let workspace = ws/load-workspace(directory: file.locator-directory);
+  let dependents = find-dependents(workspace, name);
+  log-debug("build-dependents: Libraries that use %s: %s", name, join(dependents, ", "));
+  for (dependent in dependents)
+    let project = ensure-library-open(file, dependent);
+    if (project)
+      build-and-publish-diagnostics(session, project, dependent);
+    else
+      show-error(session, "Couldn't open project %=, which uses %s, so it was not"
+                   " compiled. Try running `deft update` and `deft build -a`.",
+                 dependent, name);
+    end;
+    flush(session);
+  end;
+end function;
+
+define function build-and-publish-diagnostics
+    (session :: <session>, project :: od/<project-object>, name :: <string>) => ()
+  let warnings = build-open-project(project);
+  log-debug("build-and-publish-diagnostics: done building %=", project);
+  show-info(session, "Build of %s complete, %s warning%s",
+            name,
+            if (empty?(warnings)) "no" else warnings.size end,
+            if (warnings.size == 1) "" else "s" end);
+  publish-diagnostics(session, project, warnings);
+end function;
 
 // Maps the URI of each file that currently has diagnostics in the client to the project
 // whose build reported them.
@@ -710,32 +742,38 @@ define function registry-lid-files
   lid-files
 end function;
 
-// Is `file` listed in the "Files" header of the LID file `lid-path`, or of a LID file it
-// includes via the "LID" header?
+// Is `file` one of the source files of the LID file `lid-path`?
 define function lid-file-contains?
     (lid-path :: <file-locator>, file :: <file-locator>) => (contains? :: <boolean>)
+  member?(file, lid-source-files(lid-path), test: \=)
+end function;
+
+// Return the locators of the files listed in the "Files" header of the LID file
+// `lid-path`, and of any LID files it includes via the "LID" header, in order.
+define function lid-source-files
+    (lid-path :: <file-locator>) => (files :: <sequence>)
   local
     method resolve (name :: <string>) => (path :: <file-locator>)
       simplify-locator(merge-locators(as(<file-locator>, name),
                                       lid-path.locator-directory))
     end,
-    method source-file? (name :: <string>) => (match? :: <boolean>)
+    method source-file (name :: <string>) => (path :: <file-locator>)
       // The ".dylan" extension is optional in LID files.
-      let name = if (ends-with?(lowercase(name), ".dylan"))
-                   name
-                 else
-                   concatenate(name, ".dylan")
-                 end;
-      resolve(name) = file
-    end,
-    method included-lid-contains? (name :: <string>) => (contains? :: <boolean>)
-      lid-file-contains?(resolve(name), file)
+      resolve(if (ends-with?(lowercase(name), ".dylan"))
+                name
+              else
+                concatenate(name, ".dylan")
+              end)
     end;
   // The .hdp files for CORBA projects are in the registry before they've been generated.
   if (file-exists?(lid-path))
     let headers = read-file-header(lid-path);
-    any?(source-file?, element(headers, #"files", default: #()))
-      | any?(included-lid-contains?, element(headers, #"lid", default: #()))
+    apply(concatenate,
+          map(source-file, element(headers, #"files", default: #())),
+          map(compose(lid-source-files, resolve),
+              element(headers, #"lid", default: #())))
+  else
+    #()
   end
 end function;
 
