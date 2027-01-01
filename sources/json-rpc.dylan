@@ -13,9 +13,9 @@ define function print-json-to-string
   end
 end function;
 
-// Read the header part from a stream and return a
-// table of the (key, value) pairs.
-// Returns #f on error.
+// Read the headers of a message, and the blank line that ends them, from a stream.
+// Returns a table that maps header names to values, both strings, or #f if a line isn't
+// terminated by CRLF.
 define function read-headers(stm)
   // First read lines up to the blank line
   let lines =
@@ -65,6 +65,8 @@ define function json (#rest kvs) => (table :: <string-table>)
   table
 end function;
 
+// Read one message, including its headers, and return the parsed JSON. Returns #f if the
+// headers are malformed.
 define method read-json-message (stream :: <stream>) => (json :: <object>)
   let hdrs = read-headers(stream);
   if (hdrs)
@@ -88,6 +90,8 @@ define method write-json-message
   write(stream, json);
 end method;
 
+// A table that compares keys with \=. Used for JSONRPC message IDs, which can be integers
+// or strings.
 define class <equal-table> (<table>)
 end class;
 
@@ -96,24 +100,28 @@ define method table-protocol
   values(\=, object-hash)
 end method;
 
-// Session lifecycle constants.
+// Session lifecycle constants. The session is in the preinit state until the client sends
+// "initialize", and "exit" changes the state to killed. Nothing changes the state to
+// shutdown yet because there is no handler for the "shutdown" request.
 define constant $session-preinit = 1;
 define constant $session-active = 2;
 define constant $session-shutdown = 3;
 define constant $session-killed = 4;
 
-// Manage one connection to a server, including life-cycle.
+// Manage one connection to a client, including life-cycle.
 define class <session> (<object>)
-  // Next ID to use in a request/notification.
+  // ID to use in the next request we send. (Notifications have no ID.)
   slot session-id :: <integer> = 0;
   // Current state, see $session-preinit et al.
   slot session-state :: <integer> = $session-preinit;
-  // Table of message-handler functions keyed by ID.
+  // Functions to call with the responses to requests we sent, keyed by request ID.
   constant slot session-callbacks = make(<equal-table>);
-  // Root path or URI
+  // Directory of the Dylan workspace, or #f if it wasn't found.
   slot session-root = #f;
 end class;
 
+// Send or receive one message, represented as a <string-table>. These are the only
+// operations, along with flush, that depend on how we're connected to the client.
 define generic send-raw-message
     (session :: <session>, message :: <object>) => ();
 define generic receive-raw-message
@@ -122,7 +130,9 @@ define generic receive-raw-message
 // Send a request message.
 // Optionally, register a callback to be called with the response
 // to this message.
-// The callback is a function as defined with 'define message-handler'.
+// The callback is called with the same arguments as a function defined with 'define
+// handler': the session, id, and params. Note that receive-message passes the "params"
+// attribute of the response, although JSONRPC puts the result of a request in "result".
 define generic send-request
     (session :: <session>, method-name :: <string>, params :: <object>,
      #key callback) => ();
@@ -147,7 +157,7 @@ define generic send-notification
 // Get the next message.
 // If the message is a notification or request, return it
 // for processing. If it is a response to a request sent
-// by the server, look up the reponse callback and call it.
+// by the server, look up the response callback and call it.
 define generic receive-message
     (session :: <session>)
  => (method-name :: <string>, id :: <object>, params :: <object>);
@@ -180,8 +190,9 @@ define method send-notification
   end;
 end method;
 
-// Receive a request or response.
-// If it is a request, return the request method, id and params.
+// Receive a request, notification, or response.
+// If it is a request or notification, return the method name, id and params. The id
+// is #f for a notification.
 // If it is a response (to a request we sent to the client), look
 // up the callback, call it and loop round for another message.
 define method receive-message

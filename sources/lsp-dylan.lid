@@ -2,8 +2,11 @@ Library: lsp-dylan
 Files: library
        misc
        protocol
-       opendylan
        json-rpc
+       workspaces
+       opendylan
+       documents
        dependents
+       diagnostics
        handlers
        top-level

@@ -1,5 +1,5 @@
 Module: lsp-dylan-impl
-Synopsis: Communicaton with the Open Dylan command-line compiler
+Synopsis: Communication with the Open Dylan compiler
 Author: Peter
 Copyright: 2019
 
@@ -10,12 +10,16 @@ Copyright: 2019
 
 define constant $open-dylan-user-registries = "OPEN_DYLAN_USER_REGISTRIES";
 
+// Set by the "initialized" handler, and used to open projects.
 define variable *dylan-compiler* :: false-or(<command-line-server>) = #f;
 
 // Maps library names to open projects. A library's project is opened the first time one of
 // the library's files is opened, and then stays open.
 define constant $projects :: <string-table> = make(<string-table>);
 
+// Make the object that executes Open Dylan commands. It runs in this process, and the
+// streams are for the output that dylan-compiler would write to the console, which must
+// not go to standard output because that's where LSP messages go.
 define function start-compiler
     (input-stream, output-stream) => (server :: <command-line-server>)
   od/make-environment-command-line-server(input-stream: input-stream,
@@ -139,12 +143,12 @@ define function lsp-open-project
     log-debug("lsp-open-project: condition of class %= signaled", err);
   end;
 
-  // Debugging only...
-
+  // This is all for debugging, except perhaps for open-project-compiler-database, which
+  // does nothing if <open-project-command> opened the database, as it normally does.
   if (~project)
-    log-debug("lsp-open-project: project did't open");
+    log-debug("lsp-open-project: project didn't open");
   else
-    let (mod, lib) = project & od/file-module(project, file);
+    let (mod, lib) = od/file-module(project, file);
     log-debug("lsp-open-project: mod = %=, lib = %=", mod, lib);
     log-debug("lsp-open-project: Try Module: %=, Library: %=",
               mod & od/environment-object-primitive-name(project, mod),
@@ -200,7 +204,7 @@ end function;
 //  object - the <definition-object> to look up.
 //  include-self? If true, the list also includes the source record of the passed-in object.
 // Returns:
-//  A sequence of source records.
+//  A sequence of <environment-object>s.
 define function all-references
     (project :: od/<project-object>, object :: od/<definition-object>, #key include-self?)
  => (references :: <sequence>)
@@ -219,29 +223,14 @@ define function get-location
   od/environment-object-source-location(project, object);
 end function;
 
-define method n (project, x :: od/<environment-object>)
-  // for debugging!
-  let s = od/print-environment-object-to-string(project, x);
-  format-to-string("%s%s", object-class(x), s);
-end;
-
-define method n (project, x :: <string>)
-  format-to-string("\"%s\"", x)
-end;
-
-define method n (project, x :: <locator>)
-  format-to-string("locator:\"%s\"", as(<string>, x))
-end;
-
-define method n (project, x == #f)
-  "#f"
-end;
-
+// Find the definition of the name `symbol-name`, as seen from `module`, which is a
+// <module-object> or #f. Returns #f if there is no definition.
 define function get-environment-object
     (project :: od/<project-object>, symbol-name :: <string>, #key module)
  => (object :: false-or(od/<environment-object>))
   let library = od/project-library(project);
-  log-debug("%s -> module is %s", symbol-name, n(project, module));
+  log-debug("get-environment-object: looking up %s in module %s", symbol-name,
+            module & od/print-environment-object-to-string(project, module));
   od/find-environment-object(project, symbol-name,
                              library: library, module: module);
 end function;
