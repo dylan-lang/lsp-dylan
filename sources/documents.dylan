@@ -70,10 +70,18 @@ end function;
 define constant $dylan-name-characters
   = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!&*<>|^$%@_-+~?/=";
 
+// Characters that are part of the Dylan "name" BNF but can't be the first character of a
+// name that contains letters. For example, "~foo?" is the operator "~" and the name "foo?".
+define constant $non-leading-name-characters = "-+~?/=";
+
 // Given a document and a position, find the Dylan name (identifier) that is at
 // (or immediately precedes) this position. If the position is, for example,
 // the open paren following a function name, we should still find the name. If
 // there is no name at position, return #f. Line and column are zero-based.
+//
+// Operators before the name, as in "~foo?", aren't part of the result, even if the
+// position is on the operator. A name that has no letters, such as "~=", is returned
+// unchanged.
 define function symbol-at-position
     (doc :: <open-document>, line, column) => (symbol :: false-or(<string>))
   if (line >= 0
@@ -92,6 +100,11 @@ define function symbol-at-position
     while (symbol-end < size(line) & name-character?(line[symbol-end]))
       symbol-end := symbol-end + 1;
     end while;
+    if (any?(alphabetic?, copy-sequence(line, start: symbol-start, end: symbol-end)))
+      while (member?(line[symbol-start], $non-leading-name-characters))
+        symbol-start := symbol-start + 1;
+      end;
+    end;
     let name = copy-sequence(line, start: symbol-start, end: symbol-end);
     ~empty?(name) & name
   else

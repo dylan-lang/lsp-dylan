@@ -231,8 +231,15 @@ define function get-environment-object
   let library = od/project-library(project);
   log-debug("get-environment-object: looking up %s in module %s", symbol-name,
             module & od/print-environment-object-to-string(project, module));
-  od/find-environment-object(project, symbol-name,
-                             library: library, module: module);
+  block ()
+    od/find-environment-object(project, symbol-name,
+                               library: library, module: module)
+  exception (err :: <arithmetic-overflow-error>)
+    // When the cursor moves over a very large integer OD tries to parse that as an
+    // environment object ID integer, which overflows.
+    log-error("error getting environment object for %=: %s", symbol-name, err);
+    #f
+  end
 end function;
 
 // Given a definition, find all associated definitions.
