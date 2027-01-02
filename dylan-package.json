@@ -1,13 +1,13 @@
 {
     "name": "lsp-dylan",
     "description": "Language Server Protocol implementation",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "dependencies": [
-        "command-line-parser@3.1",
+        "command-line-parser",
         "deft",
-        "json@1.0",
-        "logging@2.1",
-        "uncommon-dylan@1.0",
+        "json",
+        "logging",
+        "uncommon-dylan",
     ],
     "dev-dependencies": [
         "sphinx-extensions",
