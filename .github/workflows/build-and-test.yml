@@ -24,20 +24,16 @@ jobs:
         os: [ ubuntu-latest ]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Open Dylan
         uses: dylan-lang/install-opendylan@v3
 
       - name: Install dependencies
-        run: dylan update
+        run: deft update
 
-      - name: Build test suite
-        run: dylan build lsp-dylan-test-suite
-
-      - name: Run test suite
-        run: |
-          _build/bin/lsp-dylan-test-suite --report surefire --report-file _build/lsp-dylan-tests.xml
+      - name: Run tests
+        run: deft test -- --report surefire --report-file _build/lsp-dylan-tests.xml
 
       - name: Publish Test Report
         if: success() || failure()
